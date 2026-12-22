@@ -1,0 +1,25 @@
+name: Twiggy contract tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - name: Run official tasks and compare baseline
+        run: |
+          python -m uvicorn server:app --port 8000 > /tmp/twiggy.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid"' EXIT
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 2 http://127.0.0.1:8000/health
+          python smoke.py
+          python evaluate.py --out /tmp/run.json
+          python -c "import json; assert json.load(open('/tmp/run.json'))['summary']['success'] >= json.load(open('eval-results.json'))['summary']['success']"

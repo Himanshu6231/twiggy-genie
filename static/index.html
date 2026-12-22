@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Twiggy · Genie</title>
+    <link rel="stylesheet" href="/static/style.css" />
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <button class="brand" data-act="home" aria-label="Twiggy home">
+          <svg viewBox="0 0 48 48" width="39" height="39" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M7 14Q7 10 12 10H36Q41 10 41 15L44 34Q45 43 35 43H13Q3 43 4 34Z"
+            />
+            <path
+              d="M16 14C16 -1 32 -1 32 14"
+              stroke="currentColor"
+              stroke-width="4"
+              fill="none"
+            />
+            <path
+              d="M15 25Q23 38 33 25"
+              stroke="white"
+              stroke-width="3.4"
+              fill="none"
+              stroke-linecap="round"
+            /></svg
+          >twiggy
+        </button>
+        <button id="location" data-act="profile">
+          <i data-icon="map-pin"></i><span>Bengaluru</span
+          ><i data-icon="chevron-down"></i>
+        </button>
+        <nav>
+          <button data-act="home" class="active">
+            <i data-icon="sparkles"></i>Ask Genie</button
+          ><button data-act="explore"><i data-icon="compass"></i>Explore</button
+          ><button data-act="orders">
+            <i data-icon="receipt-text"></i>Orders
+          </button>
+        </nav>
+        <button data-act="account" id="account">
+          <i data-icon="user-round"></i><span>Sign in</span>
+        </button>
+        <button id="bag" data-act="bag" aria-label="Cart">
+          <i data-icon="shopping-bag"></i><b>0</b>
+        </button>
+      </div>
+    </header>
+    <main>
+      <section id="left">
+        <div id="home">
+          <div id="welcome">
+            <div class="mascot">
+              <svg viewBox="0 0 88 74" role="img" aria-label="Genie">
+                <g transform="rotate(-10 42 38)">
+                  <path
+                    fill="#fa5525"
+                    d="M42 6C48 6 48 20 55 25C61 31 74 31 74 38C74 44 61 44 55 51C49 57 48 70 42 70C35 70 35 56 28 51S10 45 10 38C10 31 23 31 29 25C35 19 35 6 42 6Z"
+                  />
+                  <g stroke="white" stroke-width="4.5" stroke-linecap="round">
+                    <path d="M36 34v7M48 34v7" />
+                  </g>
+                </g>
+                <path
+                  fill="#f8a628"
+                  d="M69 1Q71 12 81 13Q71 15 69 25Q67 15 57 13Q67 11 69 1M12 48Q13 55 21 56Q13 58 12 65Q10 58 3 56Q10 54 12 48"
+                />
+              </svg>
+            </div>
+            <h1>What are you <em>craving?</em></h1>
+            <p>
+              Tell Genie what you like, your budget, or how soon you need it.
+            </p>
+          </div>
+          <section id="thread" hidden>
+            <div class="sectionHead">
+              <h2><i data-icon="sparkles"></i> Ask Genie</h2>
+              <button data-act="new">
+                <i data-icon="square-pen"></i>New chat
+              </button>
+            </div>
+            <div id="messages" aria-live="polite"></div>
+          </section>
+          <form id="composer">
+            <textarea
+              id="prompt"
+              rows="2"
+              maxlength="600"
+              placeholder="Something spicy under ₹300, ready in 30 minutes…"
+              aria-label="Message Genie"
+            ></textarea>
+            <div class="row">
+              <button type="button" id="pref" data-act="profile">
+                <i data-icon="sliders-horizontal"></i>Preferences
+              </button>
+              <div class="grow"></div>
+              <button
+                type="button"
+                data-act="audio"
+                title="Read replies aloud"
+                aria-label="Read replies aloud"
+              >
+                <i data-icon="volume-x"></i></button
+              ><button
+                type="button"
+                data-act="mic"
+                aria-label="Use voice"
+                title="Speak to Genie"
+              >
+                <i data-icon="mic"></i></button
+              ><button class="send" aria-label="Send message">
+                <i data-icon="arrow-up"></i>
+              </button>
+            </div>
+          </form>
+          <div class="chips" id="starters">
+            <button data-ask="Order something spicy under ₹300">
+              <i data-icon="flame"></i>Spicy under ₹300</button
+            ><button data-ask="Show me lunch within 30 minutes">
+              <i data-icon="timer"></i>Under 30 min</button
+            ><button data-ask="Show me a dessert">
+              <i data-icon="cake-slice"></i>Sweet tooth</button
+            ><button data-act="surprise">
+              <i data-icon="shuffle"></i>Surprise me
+            </button>
+          </div>
+          <section id="inspire">
+            <div class="sectionHead">
+              <h2>Picked for you</h2>
+              <button data-act="explore">
+                See all<i data-icon="arrow-right"></i>
+              </button>
+            </div>
+            <div id="picks" class="grid"></div>
+          </section>
+        </div>
+        <div id="other" hidden></div>
+      </section>
+      <aside>
+        <section class="panel" id="cart"></section>
+        <section class="panel" id="settings"></section>
+      </aside>
+    </main>
+    <dialog id="modal"></dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

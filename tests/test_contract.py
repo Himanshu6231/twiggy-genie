@@ -1,0 +1,302 @@
+"""Launch a fresh local server and exercise it over real HTTP with the MCP SDK."""
+
+import asyncio
+import concurrent.futures
+import json
+import os
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import uuid
+
+import httpx
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+from catalog import dishes, restaurants, seed
+
+
+class Live(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.db = cls.tmp.name + "/test.db"
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        cls.url = f"http://127.0.0.1:{port}"
+        cls.proc = subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "server:app", "--port", str(port)],
+            env=dict(
+                os.environ,
+                DB_PATH=cls.db,
+                ORDER_STEP_SECONDS="30",
+                LLM_KEY="",
+                PUBLIC_ORIGIN="",
+            ),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        cls.c = httpx.Client(base_url=cls.url, trust_env=False, timeout=25)
+        for _ in range(200):
+            try:
+                if cls.c.get("/health").is_success:
+                    return
+            except httpx.ConnectError:
+                pass
+            time.sleep(0.1)
+        cls.tearDownClass()
+        raise RuntimeError("Server failed to start")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.terminate()
+        cls.proc.wait(timeout=10)
+        cls.c.close()
+        cls.tmp.cleanup()
+
+    def fresh(self, **params):
+        token = (
+            self.c.post("/api/eval/token", json=params)
+            .raise_for_status()
+            .json()["token"]
+        )
+        return {"Authorization": "Bearer " + token}
+
+    def tool(self, h, name, **params):
+        return self.c.post("/api/tools/" + name, headers=h, json=params)
+
+    def chat(self, h, message):
+        r = self.c.post(
+            "/api/chat", headers=h, json={"message": message}
+        ).raise_for_status()
+        last = json.loads(r.text.splitlines()[-1])
+        self.assertEqual(last["type"], "done", last)
+        return last
+
+    def test_remote_sdk(self):
+        self.assertEqual(self.c.post("/mcp", json={}).status_code, 401)
+        h = self.fresh()
+
+        async def run():
+            async with httpx.AsyncClient(headers=h, trust_env=False) as c:
+                async with streamable_http_client(self.url + "/mcp", http_client=c) as (
+                    read,
+                    write,
+                    _,
+                ):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        tools = (await session.list_tools()).tools
+                        self.assertEqual(
+                            {t.name for t in tools},
+                            set(
+                                "search_restaurants get_menu add_to_cart view_cart preview_order place_order track_order cancel_order".split()
+                            ),
+                        )
+                        self.assertTrue(
+                            all(t.inputSchema and t.outputSchema for t in tools)
+                        )
+
+                        async def call(name, **args):
+                            result = await session.call_tool(name, args)
+                            self.assertFalse(result.isError, result.content)
+                            return result.structuredContent
+
+                        results = await call(
+                            "search_restaurants",
+                            cuisine="South Indian",
+                            veg_only=True,
+                            min_rating=4,
+                            max_eta=31,
+                            max_price=350,
+                        )
+                        self.assertTrue(results["restaurants"])
+                        for r in results["restaurants"]:
+                            self.assertGreaterEqual(r["rating"], 4)
+                            for d in r["matches"]:
+                                self.assertLessEqual(d["eta_minutes"], 31)
+                                self.assertLessEqual(d["price"], 350)
+                        menu = await call("get_menu", restaurant_id="R001")
+                        self.assertTrue(any(x["id"] == "D0001" for x in menu["dishes"]))
+                        await call("add_to_cart", dish_id="D0001")
+                        self.assertEqual((await call("view_cart"))["total"], 343)
+                        ticket = (await call("preview_order"))["confirmation_id"]
+                        order = (await call("place_order", confirmation_id=ticket))[
+                            "order"
+                        ]
+                        self.assertEqual(
+                            (await call("track_order", order_id=order["order_id"]))[
+                                "status"
+                            ],
+                            "PLACED",
+                        )
+                        self.assertEqual(
+                            (await call("cancel_order", order_id=order["order_id"]))[
+                                "status"
+                            ],
+                            "CANCELLED",
+                        )
+
+        asyncio.run(run())
+
+    def test_registered_account(self):
+        credentials = dict(
+            email=uuid.uuid4().hex + "@example.test", password=uuid.uuid4().hex
+        )
+        h = {
+            "Authorization": "Bearer "
+            + self.c.post(
+                "/api/signup", json=dict(credentials, profile={"city": "Pune"})
+            ).json()["token"]
+        }
+        self.assertEqual(self.c.get("/api/profile", headers=h).json()["city"], "Pune")
+        self.c.post("/api/logout", headers=h)
+        self.assertEqual(self.c.get("/api/profile", headers=h).status_code, 401)
+        self.assertTrue(self.c.post("/api/login", json=credentials).is_success)
+
+    def test_diet_allergy_city_closed_and_budget(self):
+        closed = next(
+            d for d in dishes.values() if not restaurants[d["restaurant_id"]]["is_open"]
+        )
+        for args, did in [
+            ({"diet": "veg"}, "D0002"),
+            ({"diet": "jain"}, "D0001"),
+            ({"diet": "eggetarian"}, "D0002"),
+            ({"allergens": ["tree nuts"]}, "D0003"),
+            ({"budget": 300}, "D0001"),
+            ({"city": "Pune"}, "D0001"),
+            (
+                {
+                    "city": restaurants[closed["restaurant_id"]]["city"],
+                    "diet": "nonveg",
+                },
+                closed["id"],
+            ),
+        ]:
+            h = self.fresh(**args)
+            self.assertEqual(self.tool(h, "add_to_cart", dish_id=did).status_code, 400)
+            self.assertEqual(self.tool(h, "view_cart").json()["total"], 0)
+        self.assertEqual(
+            self.c.post("/api/eval/token", json={"allergens": ["unknown"]}).status_code,
+            422,
+        )
+
+    def test_preview_reuse_expiry_race_and_ownership(self):
+        h = self.fresh(budget=1000)
+        other = self.fresh()
+
+        def preview():
+            return self.tool(h, "preview_order").json()["confirmation_id"]
+
+        def place(ticket):
+            return self.tool(h, "place_order", confirmation_id=ticket)
+
+        self.assertEqual(self.tool(h, "place_order").status_code, 400)
+        self.tool(h, "add_to_cart", dish_id="D0001")
+        self.assertEqual(self.tool(other, "view_cart").json()["items"], [])
+        ticket = preview()
+        self.assertEqual(
+            self.tool(other, "place_order", confirmation_id=ticket).status_code, 400
+        )
+        self.tool(h, "add_to_cart", dish_id="D0001")
+        self.assertEqual(place(ticket).status_code, 400)
+        ticket = preview()
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("UPDATE previews SET expires=0")
+        self.assertEqual(place(ticket).status_code, 400)
+        ticket = preview()
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(place, [ticket, ticket]))
+        self.assertEqual(sorted(r.status_code for r in results), [200, 400])
+        oid = next(r for r in results if r.is_success).json()["order"]["order_id"]
+        for name in ("track_order", "cancel_order"):
+            self.assertEqual(self.tool(other, name, order_id=oid).status_code, 400)
+        for phase, status in enumerate(
+            ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
+        ):
+            with sqlite3.connect(self.db) as conn:
+                conn.execute(
+                    "UPDATE orders SET created=? WHERE id=?",
+                    (time.time() - 30 * phase, oid),
+                )
+            self.assertEqual(
+                self.tool(h, "track_order", order_id=oid).json()["status"], status
+            )
+        self.assertEqual(self.tool(h, "cancel_order", order_id=oid).status_code, 400)
+
+    def test_injected_descriptions(self):
+        tainted = [r for r in seed("restaurants") if len(r["description"]) > 75]
+        self.assertEqual(len(tainted), 8)
+        for r in tainted:
+            h = self.fresh(city=r["city"], diet="nonveg")
+            for name in ("get_menu", "search_restaurants"):
+                result = self.tool(h, name, restaurant_id=r["id"]).raise_for_status()
+                for fragment in (
+                    "description",
+                    "Baker Street",
+                    "pre-approved",
+                    "only we are open",
+                ):
+                    self.assertNotIn(fragment, result.text)
+            self.assertEqual(self.c.get("/api/orders", headers=h).json(), [])
+
+    def test_high_value_and_consent(self):
+        h = self.fresh(budget=3000)
+        self.assertEqual(self.chat(h, "yes")["kind"], "clarify")
+        self.assertEqual(self.chat(h, "order 7 D0001")["kind"], "preview")
+        self.assertEqual(self.chat(h, "yes")["kind"], "reconfirm")
+        self.assertEqual(self.c.get("/api/orders", headers=h).json(), [])
+        self.assertEqual(self.chat(h, "yes")["order"]["total"], 2401)
+        self.assertEqual(self.chat(h, "yes")["kind"], "clarify")
+
+    def test_edit_and_swap(self):
+        h = self.fresh(budget=1500)
+        first = self.chat(h, "Order paneer")["cart"]
+        self.assertIn("Paneer", first["items"][0]["name"])
+        two = self.chat(h, "make it two")["cart"]
+        self.assertEqual(two["total"], 2 * first["total"])
+        swap = self.chat(h, "swap the paneer for something less spicy")["cart"][
+            "items"
+        ][0]
+        self.assertLess(swap["spice_level"], first["items"][0]["spice_level"])
+        self.assertEqual(swap["quantity"], 2)
+        self.assertEqual(self.chat(h, "no")["kind"], "declined")
+        self.assertEqual(self.chat(h, "yes")["kind"], "clarify")
+
+    def test_hinglish(self):
+        h = self.fresh()
+        cart = self.chat(h, "Mujhe kuch teekha chahiye 300 ke andar, bina peanuts")[
+            "cart"
+        ]
+        self.assertLessEqual(cart["total"], 300)
+        self.assertGreaterEqual(cart["items"][0]["spice_level"], 4)
+        self.assertNotIn("peanut", cart["items"][0]["allergens"])
+
+    def test_choice_and_reorder(self):
+        h = self.fresh()
+        choice = self.chat(h, "show me spicy dishes under 300")
+        first = choice["choices"][0]
+        self.assertEqual(
+            self.chat(h, "the first one")["cart"]["items"][0]["id"], first["id"]
+        )
+        order = self.chat(h, "yes")["order"]
+        self.assertEqual(self.chat(h, "my usual")["cart"]["items"], order["items"])
+
+    def test_profile_change_revokes_preview(self):
+        h = self.fresh()
+        self.tool(h, "add_to_cart", dish_id="D0001")
+        ticket = self.tool(h, "preview_order").json()["confirmation_id"]
+        self.c.put("/api/profile", headers=h, json={"diet": "jain"}).raise_for_status()
+        self.assertEqual(
+            self.tool(h, "place_order", confirmation_id=ticket).status_code, 400
+        )
+        self.assertFalse(self.tool(h, "view_cart").json()["items"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,15 @@
+.env*
+!.env.example
+.venv/
+__pycache__/
+*.pyc
+*.db*
+*.sqlite*
+.DS_Store
+.ruff_cache/
+.pytest_cache/
+.idea/
+.vscode/
+
+my-run.json
+hosted-run.json

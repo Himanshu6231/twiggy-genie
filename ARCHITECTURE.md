@@ -1,0 +1,69 @@
+# How Twiggy Genie works
+
+```mermaid
+flowchart TD
+    Web["Browser"] --> Chat["Streaming chat and REST"]
+    Chat --> Agent["Genie state machine"]
+    Agent --> Client["Python MCP client"]
+    Agent -. optional preference extraction .-> Model["LLM"]
+    Client --> MCP["Authenticated /mcp"]
+    External["Other assistants"] --> MCP
+    MCP --> Rules["Commerce rules"]
+    Rules --> DB[("SQLite")]
+    Rules --> Seed["Immutable local catalogue"]
+    DB --> Status["Status simulator and SSE"]
+    Status --> Web
+```
+
+## One tool surface
+
+The external client reaches the official SDK's stateless Streamable HTTP server over the network. The agent uses the same protocol, bearer token and handlers with an HTTPX ASGI transport in the same process. This avoids a second public network hop. The REST adapter at POST /api/tools/{name} also uses this client. The agent reads profile, conversation state and previous orders locally. All current cart mutations and checkout decisions go through MCP.
+
+POST /api/signup, /api/login and /api/eval/token issue opaque random tokens. POST /api/logout revokes one session. GET and PUT /api/profile read and replace the profile. GET /api/orders returns the latest 15 orders for the bearer. GET /api/orders/{id}/events emits status changes as SSE. POST /api/chat yields newline-delimited tool, delta and done events. The browser never receives a chat confirmation ID. Direct MCP clients receive one because they conduct their own consent dialogue.
+
+## Data model
+
+| Record | Fields and lifetime |
+| --- | --- |
+| Restaurant, dish | Indexed once from JSON using the original IDs. Each dish has one parent restaurant. CSV is included for inspection. |
+| users | uid, optional normalized unique email, scrypt password verifier, profile JSON, one cart map from dish ID to quantity, revision and Genie context JSON |
+| sessions | SHA-256 digest of random bearer, user foreign key, seven-day expiry |
+| previews | One row per user with token digest, revision, expiry and approval stage. Genie keeps its pending opaque ID in the server-side user context until the next turn. |
+| orders | Random order ID, owner, immutable snapshot, creation time and cancellation flag. Indexed by user and creation time. |
+
+Every edit uses a SQLite immediate transaction. No request may supply a user ID to a commerce tool. The server derives the owner from the bearer. The signup password verifier uses the unique random account ID as salt. The UI retains the bearer in session storage. Treat the database and browser session as sensitive.
+
+## Confirmation and safety
+
+```mermaid
+flowchart TD
+    Cart["Validated cart"] --> Preview["Preview valid for five minutes"]
+    Preview --> Consent{"Explicit approval?"}
+    Consent -- No --> Stop["No order"]
+    Consent -- Yes --> Valid{"Same user, revision and valid ID?"}
+    Valid -- No --> Stop
+    Valid -- Yes --> Large{"Above ₹2,000 and first approval?"}
+    Large -- Yes --> Again["Rotate ID and ask again"]
+    Again --> Consent
+    Large -- No --> Commit["Commit order and consume preview"]
+```
+
+An LLM cannot authorize checkout. A model may supply search preferences. The chat state machine accepts only a separate approval turn. For external assistants the server validates the per-user ID and approval stages. It cannot independently observe what a human said inside another application, so those clients must display the preview and wait for consent.
+
+Cart edits and profile saves invalidate the ticket. Re-previewing replaces it. Placement rechecks the snapshot and consumes the approval in the same transaction as the order insert and cart reset. Simultaneous attempts therefore create at most one order. If the browser loses a response, inspect Orders before trying again.
+
+The profile budget is a hard ceiling. A typed request can tighten it. The server computes totals from original prices and accepts no caller-provided prices. The simulation charges no taxes or delivery fees. Only one kitchen can serve a cart. A single-line swap may move to another one. Failed mutations roll back intact.
+
+Only whitelisted restaurant fields enter memory. Free-form descriptions are discarded before serialization and are never placed into a model prompt. The chat provider sees the request text and a constrained preference schema. Restaurant names and user-facing text are escaped in the browser. Dataset allergens are labels, with aliases normalized on input. Jain requires both vegetarian and Jain-friendly flags. Eggetarians may have veg and egg. The app cannot verify undeclared ingredients or cross-contact.
+
+## How Genie chooses
+
+A pending approval, a quantity edit, selecting a displayed option, swapping, and order tracking have explicit paths. An unresolved reference or vague request prompts a single question. In local mode, the planner extracts dish, cuisine, quantity, exclusions, spice, price and time from known phrases. Optional function calling fills additional preferences. Search intersects these constraints with the profile. Genie ranks candidates by matching the meal period first and then by dish rating minus price divided by 850 minus ETA divided by 95. “Show me” lists options. A direct request adds the best eligible match and previews it. If nothing matches, Genie asks before any substitution.
+
+The simulator calculates the phase from elapsed wall time. With the default 20-second step an order reaches delivery at 80 seconds. Status therefore survives a restart without background jobs. SSE emits updates when the phase changes. Cancellation stops at OUT_FOR_DELIVERY. The accelerated demo clock is independent of the catalogue estimate.
+
+ETA uses the provided coordinates or a city-centre fallback. Travel minutes equal the great-circle distance in km divided by 24 km/h, multiplied by 60 and rounded up. The slowest prep time in the cart is added once. A text address is a delivery label, not geocoded. The seed's is_open flag is authoritative so demos are repeatable regardless of time zone.
+
+## Trade-offs
+
+One process and a persistent volume keep setup simple. SQLite serializes writes and Genie has process-local conversation locks. Running multiple replicas requires a shared transactional store, shared conversation locking, and a shared event channel. A public production service should add quotas, account verification, session lifecycle management, retention cleanup for guest users and monitoring. Keep optional model usage capped when exposing the public test-token endpoint. No payment rails are connected.
