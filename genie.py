@@ -8,6 +8,37 @@ from catalog import fits
 from planner import model_plan, number, parse
 
 
+# Meal, diet and heat are structured preferences. They are not restaurant names.
+_MEAL_WORDS = set(
+    "a an me some for get order send give please want i need something anything "
+    "suggest nice light mild spicy healthy vegetarian veg jain eggetarian "
+    "food foods dish dishes meal meals dinner lunch breakfast snack option options "
+    "kuch khana halka teekha".split()
+)
+
+
+def grounded_plan(request, plan, metrics):
+    """Keep dish and cuisine search terms tied to the user's actual words."""
+    plan = dict(plan)
+    words = set(re.findall(r"\w+", request.casefold()))
+    broad = bool(words) and words <= _MEAL_WORDS
+    ignored = []
+    for key in ("cuisine", "query"):
+        term = plan.get(key)
+        if not term:
+            continue
+        terms = set(re.findall(r"\w+", term.casefold()))
+        # For a generic meal request, ignore guesses like a specific regional
+        # cuisine. Preserve express dish names even if the catalogue lacks them.
+        generic = terms <= _MEAL_WORDS - {"healthy"}
+        if generic or (broad and not terms <= words):
+            ignored.append(key)
+            del plan[key]
+    if ignored:
+        metrics["ignored_search_fields"] = ignored
+    return plan
+
+
 def rank(d):
     return (d["rating"] - d["price"] / 850 - d["eta_minutes"] / 95, -d["price"])
 
@@ -233,7 +264,7 @@ async def respond(uid, body, invoke, emit):
     parts = re.split(r"\s+(?:and|or|aur|ya|plus)\s+", request)
     if sum(bool(parse(segment)[0].get("query")) for segment in parts) > 1:
         return ask("I can build this one dish at a time. Which should I add first?")
-    plan = await model_plan(request, metrics)
+    plan = grounded_plan(request, await model_plan(request, metrics), metrics)
     if price is None:
         price = plan.pop("max_total", None)
     else:

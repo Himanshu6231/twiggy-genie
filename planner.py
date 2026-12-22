@@ -182,6 +182,8 @@ SYSTEM = (
     "Leave out unspecified fields. Use query for dish names only. "
     "Use veg, jain, eggetarian or nonveg for diet. Use numbers for "
     "rupees, quantities, minutes and spice (1 to 5). Never approve orders. "
+    "A meal period, diet or adjective alone is never a dish name. "
+    "Only include a cuisine explicitly named by the user. "
     "If unclear return an empty object."
 )
 
@@ -250,13 +252,24 @@ def _extract(data, json_mode):
     return plan
 
 
-def _cost(data):
+# USD per million tokens. Estimates at Groq's standard published prices,
+# not an invoice. Override both rates together for other pricing arrangements.
+GROQ_RATES = {
+    "openai/gpt-oss-120b": (0.33, 0.71),
+    "openai/gpt-oss-20b": (0.17, 0.36),
+}
+
+
+def _cost(data, model, groq):
     # Billing configuration must never turn a good model response into a failure.
     try:
         usage = data["usage"]
+        rates = (os.getenv("INPUT_RATE"), os.getenv("OUTPUT_RATE"))
+        if not any(rates) and groq:
+            rates = GROQ_RATES.get(model, (None, None))
         value = (
-            int(usage["prompt_tokens"]) * float(os.environ["INPUT_RATE"])
-            + int(usage["completion_tokens"]) * float(os.environ["OUTPUT_RATE"])
+            int(usage["prompt_tokens"]) * float(rates[0])
+            + int(usage["completion_tokens"]) * float(rates[1])
         ) / 1e6
         return value if 0 <= value < float("inf") else None
     except (KeyError, ValueError, TypeError, OverflowError):
@@ -291,7 +304,7 @@ async def model_plan(text, metrics):
     if url == "https://api.groq.com/openai/v1":
         url = GROQ_CHAT
     groq = url == GROQ_CHAT
-    metrics.update(planner="fallback", cost_usd=None)
+    metrics.update(planner="fallback", cost_usd=None, provider_attempts=0)
     if key.lower().startswith("bearer "):
         metrics["diagnostic"] = "remove_Bearer_prefix_from_LLM_KEY"
         return {}
@@ -304,11 +317,16 @@ async def model_plan(text, metrics):
         async with httpx.AsyncClient(timeout=httpx.Timeout(15, connect=5), trust_env=False) as client:
             for json_mode in ([False, True] if groq else [False]):
                 mode = "json" if json_mode else "tool"
+                metrics["provider_attempts"] += 1
                 response = await client.post(
                     url, headers={"Authorization": "Bearer " + key},
                     json=_payload(text, model, json_mode, groq)
                 )
                 if not response.is_success:
+                    if response.status_code == 429:
+                        retry = response.headers.get("retry-after", "").strip()
+                        if retry.isascii() and retry.isdigit() and len(retry) <= 8:
+                            metrics["retry_after_seconds"] = int(retry)
                     reason = _status(response)
                     attempts.append(mode + "_" + reason)
                     if (response.status_code in (400, 422) and
@@ -317,7 +335,7 @@ async def model_plan(text, metrics):
                     break
                 try:
                     data = response.json()
-                    costs.append(_cost(data))
+                    costs.append(_cost(data, model, groq))
                     plan = _extract(data, json_mode)
                 except (ValueError, TypeError, IndexError, KeyError, AttributeError):
                     attempts.append(mode + "_invalid_output")

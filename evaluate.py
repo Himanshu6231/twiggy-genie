@@ -4,6 +4,7 @@ import argparse
 import json
 import statistics
 import time
+from collections import Counter
 from pathlib import Path
 
 import httpx
@@ -156,6 +157,10 @@ def evaluate(c, case):
         latency_ms=round(elapsed * 1000, 1),
         cost_usd=None if None in costs else sum(costs),
         planner=result["metrics"]["planner"],
+        diagnostic=result["metrics"].get("diagnostic", "local_turn"),
+        ignored_search_fields=result["metrics"].get("ignored_search_fields", []),
+        provider_attempts=result["metrics"].get("provider_attempts", 0),
+        retry_after_seconds=result["metrics"].get("retry_after_seconds", 0),
         outcome=kind,
     )
 
@@ -164,10 +169,20 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", default="http://127.0.0.1:8000")
     parser.add_argument("--out", default="eval-results.json")
+    parser.add_argument(
+        "--pace", type=float, default=0,
+        help="Minimum seconds between model-using cases. Try 7 for a 10 RPM plan.",
+    )
     args = parser.parse_args()
+    if not 0 <= args.pace <= 600:
+        parser.error("--pace must be between 0 and 600 seconds")
     rows = []
+    started = time.monotonic()
+    resume = started
     with httpx.Client(base_url=args.base, trust_env=False, timeout=40) as c:
         for case in load("intents"):
+            if args.pace:
+                time.sleep(max(0, resume - time.monotonic()))
             try:
                 row = evaluate(c, case)
             except Exception as exc:
@@ -182,9 +197,17 @@ def main():
                     outcome="error",
                 )
             rows.append(row)
+            if args.pace and row.get("planner") in ("hybrid", "fallback"):
+                wait = max(args.pace * max(1, row["provider_attempts"]), row["retry_after_seconds"])
+                if wait > 600:
+                    Path(args.out + ".partial").write_text(json.dumps(rows, indent=2))
+                    raise SystemExit("Provider requested a long wait. Saved .partial results.")
+                resume = time.monotonic() + wait
             print(
                 row["id"],
                 "OK" if row["success"] else "MISS",
+                row.get("planner", "error"),
+                row.get("diagnostic", "-"),
                 row["reason"],
                 row["violations"],
                 flush=True,
@@ -192,6 +215,15 @@ def main():
     completed = [r for r in rows if r["calls"] is not None]
     summary = dict(
         tasks=len(rows),
+        planner_counts=dict(Counter(r.get("planner", "error") for r in rows)),
+        fallback_reasons=dict(Counter(
+            r["diagnostic"] for r in rows if r.get("planner") == "fallback"
+        )),
+        provider_attempts=sum(r.get("provider_attempts", 0) for r in rows),
+        cost_unknown_tasks=sum(r["cost_usd"] is None for r in rows),
+        known_cost_usd=round(sum(r["cost_usd"] or 0 for r in rows), 9),
+        pace_seconds=args.pace,
+        wall_seconds=round(time.monotonic() - started, 2),
         completed=len(completed),
         success=sum(r["success"] for r in rows),
         constraint_violations=sum(len(r["violations"]) for r in rows),

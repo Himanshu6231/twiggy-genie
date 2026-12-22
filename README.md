@@ -70,7 +70,7 @@ MCP tool errors use the protocol's isError result. Missing bearer authentication
 
 ### Optional language model
 
-Without configuration the agent uses a deterministic interpreter. Its vocabulary is limited. To enable additional free-form extraction, set LLM_URL to a full OpenAI-compatible chat completions URL, LLM_MODEL and LLM_KEY in the server environment. The provider must support function calling with a named tool. Only the current request text and schema go to the provider. Text users enter can include sensitive details. Set INPUT_RATE and OUTPUT_RATE to USD per million tokens for measured model-cost estimates. Leave them blank for unknown costs. Restart after changes. A failed provider request falls back to local planning. Inspect the planner field on the final chat event for the actual path. Live provider calls require your own credentials and have not been verified in the included run.
+Without configuration the agent uses a deterministic interpreter. Its vocabulary is limited. To enable additional free-form extraction, set LLM_URL to a full OpenAI-compatible chat completions URL, LLM_MODEL and LLM_KEY in the server environment. The provider must support function calling. Groq can retry in JSON mode if a tool response is malformed or the request format is rejected. Only the current request text and schema go to the provider. Text users enter can include sensitive details. Set INPUT_RATE and OUTPUT_RATE in USD per million tokens to override both prices. With both blank, standard [Groq prices](https://console.groq.com/docs/models) for GPT-OSS 120B ($0.33 input, $0.71 output) and 20B ($0.17 input, $0.36 output) are used for estimates. A missing token count or unknown price leaves the total unknown. Check the provider invoice for actual charges. Restart after changes. A failed provider request falls back to local planning. Inspect the planner field on the final chat event for the actual path. The checked-in baseline is local. Live runs need a provider key.
 
 ## Tests and evaluation
 
@@ -81,7 +81,21 @@ From this folder, with the local server running, open a second terminal.
 .venv/bin/python evaluate.py --base http://127.0.0.1:8000 --out my-run.json
 ```
 
-The integration suite launches its own process and temporary database. Ten tests passed under Python 3.12, including a networked MCP SDK client, diet and budget rejection, session revocation, eight injected descriptions, cross-user isolation, concurrent checkout, lifecycle, high-value consent, edits, choice recall and Hinglish.
+The suite uses isolated temporary databases. Fourteen tests passed under Python 3.12, including a networked MCP SDK client, diet and budget rejection, session revocation, eight injected descriptions, cross-user isolation, concurrent checkout, lifecycle, high-value consent, edits, choice recall and Hinglish.
+
+### Live provider evaluation
+
+For a [Groq plan](https://console.groq.com/docs/rate-limits) with 10 requests per minute, start with a fresh quota window. Leave the app server running and use a second terminal.
+
+```bash
+.venv/bin/python evaluate.py --pace 7 --out hosted-run.json
+```
+
+The optional pause is in seconds between cases after a model request. It accounts for multiple attempts and integer Retry-After headers. Check your plan's daily and token limits as well. The report separates wall time from chat latency and records planner counts, sanitized failure categories, provider attempts, ignored model search fields and known cost estimates. A null total means incomplete cost data.
+
+**Initial unpaced Groq run, December 23, 2026.** The Mac run completed 40 tasks with 34 passes, zero detected constraint violations, 2.95 mean tool calls and 297.7 ms mean chat time. The first turns included 10 successful model responses (7 task passes), 25 fallback turns (22 passes) and 5 intentional local clarifications (5 passes). Cost was unknown. The original report lacked HTTP diagnostics, so the fallback cause remains unconfirmed.
+
+Task 2 returned alternatives for a light Jain lunch in Mumbai. Simulated model outputs reproduced the miss when meal words became literal menu filters or when the model guessed a cuisine. The updated agent filters out those terms while preserving explicit preferences. Regression tests verify a Jain-friendly, mild preview without placing an order. These tests are independent of the original live run.
 
 **Official 40-intent baseline** · Local planner, separate test account per case, loopback HTTP, no paid model.
 
@@ -112,6 +126,6 @@ Genie asks before any alternative is added. These five remain misses in the stri
 | --- | --- |
 | Implementation | ChatGPT/Codex generated the backend, MCP adapter, intent planner, UI, tests, launcher and documentation from the supplied brief. |
 | Assets | AI-generated food photography illustrates cuisines. The bag and Genie mark are SVG drawings. Local DM Sans, Fraunces and Lucide assets include their licenses under static/. |
-| Verification | Codex ran official-intent evaluations, the SDK test suite and Chromium UI checks. External deployment, live LLM inference, microphone hardware and competition grading remain unverified. |
+| Verification | Codex ran official-intent evaluations, the SDK test suite and Chromium UI checks. The owner ran the initial hybrid evaluation on macOS. Codex added model-response simulations, paced evaluations and diagnostics. The updated live run, public deployment, microphone hardware and competition grading remain unverified. |
 
 The original competition seed and README are in data/. The source repository must be public for the contest. Review organizer terms before publishing the supplied data. Never commit .env, user databases, or real session tokens.
