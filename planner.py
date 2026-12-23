@@ -68,64 +68,135 @@ def number(s):
     return int(s) if s.isdigit() else NUMBERS.get(s, 1)
 
 
+ALLERGY_TERM = (
+    r"\b(?:"
+    + "|".join(
+        sorted(ALLERGENS | set(ALIASES) | {"nuts", "nut"}, key=lambda x: (-len(x), x))
+    ).replace("_", "[ _-]")
+    + r")\b"
+)
+EXCLUSION = (
+    r"\b(?:without|no|avoid|allergic to|allergy to|bina|exclude|skip|free of|"
+    r"can(?:not|['’]t) (?:eat|have|tolerate)|intolerant to|allergies|"
+    r"allerg(?:y|ies)\s*[:=]|don['’]t (?:eat|add|include)|do not (?:eat|add|include))"
+    r"\s+(?:(?:any|all|even|traces of|the)\s+)*$"
+)
+
+
+def unverified_restriction(text, exclusions):
+    if re.search(
+        r"\b(vegan|sesame|mustard|celery|lupin|sulphites?|sulfites?|"
+        r"shellfish-free kitchen|cross[- ](?:contact|contamination))\b",
+        text,
+    ):
+        return True
+    # Do not silently discard an allergy that has no field in the seed.
+    if re.search(r"\ballerg(?:ic|y|ies)\b", text) and not exclusions:
+        return True
+    for m in re.finditer(
+        r"\b(?:allergic to|allergy to|allerg(?:y|ies)\s*[:=]|"
+        r"intolerant to|can(?:not|['’]t) (?:eat|have|tolerate))\s*",
+        text,
+    ):
+        rest = text[m.end() :].strip()
+        if not re.match(ALLERGY_TERM, rest):
+            return True
+        while match := re.match(ALLERGY_TERM, rest):
+            rest = rest[match.end() :]
+            join = re.match(r"\s*(?:and|or|&|/|,)\s+", rest)
+            if not join:
+                break
+            rest = rest[join.end() :]
+            if re.match(
+                r"(?:please|order|show|find|get|no|under|within|i|can|suggest|avoid|add|veg|vegetarian|jain|budget|in|within|deliver|but)\b",
+                rest,
+            ):
+                break
+            if not re.match(ALLERGY_TERM, rest):
+                return True
+    return False
+
+
 def parse(text):
     text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)
     text = (
         text.replace("biryanis", "biryani")
         .replace("dosas", "dosa")
+        .replace("idlis", "idli")
+        .replace("vadas", "vada")
+        .replace("parathas", "paratha")
+        .replace("rolls", "roll")
+        .replace("thalis", "thali")
+        .replace("brownies", "brownie")
         .replace("desserts", "dessert")
         .replace("veggie", "veg")
         .replace("tikka masala", "butter masala")
     )
-    words = "|".join(
-        sorted(ALLERGENS | set(ALIASES) | {"nuts", "nut"}, key=len, reverse=True)
-    ).replace("_", "[ _-]")
     avoid = []
     original = text
     last_avoid = None
-    for m in re.finditer(r"\b(" + words + r")\b", original):
+    for m in re.finditer(ALLERGY_TERM, original):
         continuation = last_avoid is not None and re.fullmatch(
             r"\s*(?:,|/|&|and|or|aur|ya|,\s*and|,\s*or)\s*",
-            original[last_avoid:m.start()],
+            original[last_avoid : m.start()],
         )
-        if continuation or re.search(
-            r"\b(?:without|no|avoid|allergic to|allergy to|bina|exclude|skip|free of)"
-            r"\s+(?:any\s+)?$",
-            original[: m.start()],
-        ) or re.match(
-            r"[- ]?(?:free|allerg(?:y|ies)|nahi|nahin|mat|ke bina|se allergy)\b",
-            original[m.end() :],
+        if (
+            continuation
+            or re.search(EXCLUSION, original[: m.start()])
+            or re.match(
+                r"[- ]?(?:free|allerg(?:y|ies)|intoleran(?:t|ce)|nahi|nahin|mat|ke bina|se allergy)\b",
+                original[m.end() :],
+            )
         ):
             avoid.append(m[0])
             last_avoid = m.end()
             text = text[: m.start()] + " " * len(m[0]) + text[m.end() :]
+    # Treat a negative meat preference conservatively. Remove the prohibited
+    # food word from the query so "rice without chicken" cannot select it.
+    meat_free = r"\b(?:no|without|avoid|don['’]t eat|do not eat)\s+(?:any\s+)?(?:chicken|mutton|beef|pork|fish|meat|non[ -]?veg(?:etarian)?)\b"
+    vegetarian = bool(re.search(meat_free, text))
+    text = re.sub(meat_free, " ", text)
     filters = {"exclude_allergens": normalize(avoid)}
     if re.search(r"\bjain\b", text):
         filters["diet"] = "jain"
+    elif vegetarian or re.search(r"\bmeat[- ]free\b", text):
+        filters["diet"] = "veg"
     elif "eggetarian" in text:
         filters["diet"] = "eggetarian"
     elif re.search(r"(?<!non )(?<!non-)\b(veg|vegetarian|shakahari)\b", text):
         filters["diet"] = "veg"
-    if re.search(r"\b(mild|light|halka|kam teekha|not spicy|less spicy|low spice)\b", text):
+    if re.search(
+        r"\b(mild|light|halka|kam teekha|not spicy|less spicy|low spice)\b", text
+    ):
         filters["max_spice"] = 2
     elif re.search(r"\b(spicy|hot|teekha|teekhi|tikha|teekhe)\b", text):
         filters["min_spice"] = 4
-    m = re.search(r"(\d+)\s*(?:min|minute|mins)", text)
-    if m:
-        filters["max_eta"] = int(m[1])
-    m = re.search(
-        r"(under|below|less than|within|up to|upto|budget(?: of)?|maximum|max|₹|rs\.?)\s*(?:₹|rs\.?)?\s*(\d+)(?!\d|\s*min)",
-        text,
+    times = list(
+        re.finditer(
+            r"\b(?:(under|less than|below)\s+)?(\d+)\s*(?:minutes?|mins?)\b", text
+        )
     )
-    price = None
-    if m:
-        price = int(m[2]) - int(m[1] in ("under", "below", "less than"))
-    elif m := re.search(r"(\d+)\s*(?:(?:rupees|rs|rupaye)\s*)?(ke andar|se kam)", text):
-        price = int(m[1]) - int(m[2] == "se kam")
-    elif m := re.search(r"(\d+)\s*(?:rupees|rs|rupaye)\b", text):
-        price = int(m[1]) - int("kam" in m[0])
-    if m:
+    if times:
+        filters["max_eta"] = max(0, min(int(m[2]) - int(bool(m[1])) for m in times))
+        for m in reversed(times):
+            text = text[: m.start()] + " " + text[m.end() :]
+    # Parse currency before portions. Keep the tightest explicit ceiling.
+    money = re.compile(
+        r"(?:(?P<op>\b(?:under|below|less than|within|up ?to|at most|"
+        r"no more than|budget(?:\s+(?:of|is))?|maximum|max|limit(?: is)?))"
+        r"\s*[:=]?\s*(?:₹|rs\.?|inr)?\s*|(?:₹|\brs\.?|\binr)\s*)"
+        r"(?P<amount>\d+)(?!\d)(?:\s*(?:rupees|rs|rupaye))?"
+        r"(?:\s*(?P<suffix>ke andar|se kam))?"
+        r"|\b(?P<bare>\d+)\s*(?:(?:rupees|rs|rupaye)\s*)?(?P<hindi>ke andar|se kam)"
+        r"|\b(?P<rupees>\d+)\s*(?:rupees|rs|rupaye|inr)\b"
+    )
+    ceilings = []
+    for m in reversed(list(money.finditer(text))):
+        amount = int(m["amount"] or m["bare"] or m["rupees"])
+        strict = m["op"] in ("under", "below", "less than") or "se kam" in m[0]
+        ceilings.append(amount - int(strict))
         text = text[: m.start()] + " " + text[m.end() :]
+    price = min(ceilings, default=None)
     if m := re.search(
         r"(?:rated?|rating|stars?)\s*(?:above|over|at least)?\s*([1-5](?:\.\d)?)", text
     ):
@@ -150,7 +221,7 @@ def parse(text):
         "meetha",
         "mithai",
     ]:
-        if key in text:
+        if re.search(r"\b" + re.escape(key) + r"\b", text):
             filters["cuisine"] = (
                 "Desserts" if key in ("dessert", "sweet", "meetha", "mithai") else key
             )
@@ -173,12 +244,30 @@ def parse(text):
         )
         if named:
             filters["restaurant_id"] = named["id"]
+            if (
+                query
+                and query in named["name"].lower()
+                and query not in text.replace(named["name"].lower(), "")
+            ):
+                filters.pop("query", None)
     if m := re.search(r"\bd\d{4}\b", text):
         filters["query"] = m[0].upper()
+    # English "do you have" and "do not" are not a Hindi portion count.
+    text = re.sub(r"\bdo (?=you|we|i|not|they|have)\b", "", text)
     amount = re.search(
-        r"(?:^|\b(?:order|add|for|get|me|chahiye|mujhe|it|to|quantity|send|pack)\s+)"
-        r"(\d+|" + "|".join(NUMBERS) + r")\b(?!\s*(?:min|star|rs|rupee))", text,
+        r"(?:^|\b(?:order|add|for|get|me|want|need|like|chahiye|mujhe|it|to|quantity|send|pack|please|bring)\s+)"
+        r"(\d+|" + "|".join(NUMBERS) + r")\b(?!\s*(?:min|star|rs|rupee))",
+        text,
     )
+    if not amount and query:
+        amount = re.search(
+            r"\b(\d+|"
+            + "|".join(NUMBERS)
+            + r")\s+(?:veg |spicy |mild )?"
+            + re.escape(query.lower())
+            + r"\b",
+            text,
+        )
     return filters, price, number(amount[1]) if amount else 1
 
 
@@ -225,19 +314,25 @@ def _payload(text, model, json_mode, groq):
         body["reasoning_effort"] = "low"
     if json_mode:
         body["response_format"] = {"type": "json_object"}
-        instruction += " Return a single JSON object following this schema: " + json.dumps(params)
+        instruction += (
+            " Return a single JSON object following this schema: " + json.dumps(params)
+        )
     else:
-        body["tools"] = [{
-            "type": "function",
-            "function": {
-                "name": "find_food",
-                "description": "Extract food preferences. Omit unknown fields.",
-                "parameters": params,
-            },
-        }]
-        body["tool_choice"] = "required" if groq else {
-            "type": "function", "function": {"name": "find_food"}
-        }
+        body["tools"] = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "find_food",
+                    "description": "Extract food preferences. Omit unknown fields.",
+                    "parameters": params,
+                },
+            }
+        ]
+        body["tool_choice"] = (
+            "required"
+            if groq
+            else {"type": "function", "function": {"name": "find_food"}}
+        )
     body["messages"] = [
         {"role": "system", "content": instruction},
         {"role": "user", "content": text},
@@ -297,15 +392,25 @@ def _cost(data, model, groq):
 def _status(response):
     code = response.status_code
     reason = {
-        400: "request_rejected", 401: "authentication_failed",
-        403: "permission_denied", 404: "endpoint_or_model_missing",
-        413: "request_too_large", 422: "invalid_request", 429: "rate_limited",
+        400: "request_rejected",
+        401: "authentication_failed",
+        403: "permission_denied",
+        404: "endpoint_or_model_missing",
+        413: "request_too_large",
+        422: "invalid_request",
+        429: "rate_limited",
     }.get(code, "provider_error")
     # Only expose known error labels, never credentials, headers or response text.
     try:
         label = response.json()["error"]["code"]
-        if label in ("model_not_found", "model_decommissioned", "tool_use_failed",
-                     "invalid_api_key", "rate_limit_exceeded", "json_validate_failed"):
+        if label in (
+            "model_not_found",
+            "model_decommissioned",
+            "tool_use_failed",
+            "invalid_api_key",
+            "rate_limit_exceeded",
+            "json_validate_failed",
+        ):
             reason = label
     except (ValueError, KeyError, TypeError):
         pass
@@ -313,12 +418,18 @@ def _status(response):
 
 
 async def model_plan(text, metrics):
-    settings = {k: os.getenv(k, "").strip() for k in ("LLM_URL", "LLM_KEY", "LLM_MODEL")}
+    settings = {
+        k: os.getenv(k, "").strip() for k in ("LLM_URL", "LLM_KEY", "LLM_MODEL")
+    }
     missing = [k for k, v in settings.items() if not v]
     if missing:
         metrics.update(planner="local", diagnostic="missing_" + "_".join(missing))
         return {}
-    url, key, model = settings["LLM_URL"].rstrip("/"), settings["LLM_KEY"], settings["LLM_MODEL"]
+    url, key, model = (
+        settings["LLM_URL"].rstrip("/"),
+        settings["LLM_KEY"],
+        settings["LLM_MODEL"],
+    )
     if url == "https://api.groq.com/openai/v1":
         url = GROQ_CHAT
     groq = url == GROQ_CHAT
@@ -332,13 +443,16 @@ async def model_plan(text, metrics):
     attempts = []
     costs = []
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(15, connect=5), trust_env=False) as client:
-            for json_mode in ([False, True] if groq else [False]):
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(15, connect=5), trust_env=False
+        ) as client:
+            for json_mode in [False, True] if groq else [False]:
                 mode = "json" if json_mode else "tool"
                 metrics["provider_attempts"] += 1
                 response = await client.post(
-                    url, headers={"Authorization": "Bearer " + key},
-                    json=_payload(text, model, json_mode, groq)
+                    url,
+                    headers={"Authorization": "Bearer " + key},
+                    json=_payload(text, model, json_mode, groq),
                 )
                 if not response.is_success:
                     if response.status_code == 429:
@@ -347,8 +461,11 @@ async def model_plan(text, metrics):
                             metrics["retry_after_seconds"] = int(retry)
                     reason = _status(response)
                     attempts.append(mode + "_" + reason)
-                    if (response.status_code in (400, 422) and
-                            "model_" not in reason and "api_key" not in reason):
+                    if (
+                        response.status_code in (400, 422)
+                        and "model_" not in reason
+                        and "api_key" not in reason
+                    ):
                         continue
                     break
                 try:
@@ -367,7 +484,11 @@ async def model_plan(text, metrics):
     except httpx.TimeoutException:
         attempts.append("timeout")
     except httpx.ConnectError as exc:
-        attempts.append("certificate_error" if "CERTIFICATE_VERIFY_FAILED" in str(exc) else "connection_failed")
+        attempts.append(
+            "certificate_error"
+            if "CERTIFICATE_VERIFY_FAILED" in str(exc)
+            else "connection_failed"
+        )
     except (httpx.InvalidURL, httpx.UnsupportedProtocol):
         attempts.append("invalid_LLM_URL")
     except (httpx.HTTPError, ValueError, TypeError) as exc:
@@ -383,7 +504,9 @@ if __name__ == "__main__":
 
     load_dotenv(Path(__file__).with_name(".env"))
     info = {}
-    result = asyncio.run(model_plan("Suggest spicy vegetarian food under 300 rupees", info))
+    result = asyncio.run(
+        model_plan("Suggest spicy vegetarian food under 300 rupees", info)
+    )
     print("Planner:", info["planner"])
     print("Diagnostic:", info["diagnostic"])
     if info["planner"] == "hybrid":

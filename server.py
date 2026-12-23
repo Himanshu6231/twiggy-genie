@@ -67,8 +67,9 @@ def search_restaurants(
     city: str | None = None,
     limit: Annotated[int, Field(ge=1, le=20)] = 20,
     max_matches: Annotated[int, Field(ge=1, le=25)] = 3,
+    dish_only: bool = False,
 ) -> cat.Results:
-    """Open restaurants and matching dishes within profile. Prices in rupees per item, max_eta in minutes, spice 1-5. Query a dish, restaurant name, ID or cuisine. Up to max_matches dishes per kitchen, use get_menu for full menus."""
+    """Open restaurants and matching dishes within profile. Prices in rupees per item, max_eta in minutes, spice 1-5. Query a dish, restaurant name, ID or cuisine. Set dish_only for food names. Up to max_matches dishes per kitchen, use get_menu for full menus."""
     params = locals().copy()
     params.pop("ctx")
     return cat.Results(**cat.search(shop.profile(who(ctx)), **params))
@@ -88,10 +89,22 @@ def add_to_cart(
     action: shop.Action = "add",
     replace_id: str | None = None,
     expected_revision: int | None = None,
+    additional_items: Annotated[list[shop.Portion] | None, Field(max_length=3)] = None,
 ) -> shop.Cart:
-    """Add portions, set quantity, remove dish, swap replace_id for dish_id, or clear (dish_id empty). Invalidates approvals."""
+    """Add a dish with up to three additional_items atomically from one kitchen.
+    Or set quantity, remove, swap replace_id for dish_id, or clear (empty dish_id).
+    Any successful edit invalidates approvals.
+    """
     return shop.Cart(
-        **shop.edit(who(ctx), dish_id, quantity, action, replace_id, expected_revision)
+        **shop.edit(
+            who(ctx),
+            dish_id,
+            quantity,
+            action,
+            replace_id,
+            expected_revision,
+            additional_items,
+        )
     )
 
 

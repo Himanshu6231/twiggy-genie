@@ -36,7 +36,15 @@ Guest mode provisions a new isolated test account on the first visit in each fre
 2. Clear the cart. Set budget to ₹1,500. Ask for “order paneer”, “make it two”, then “swap the paneer for something less spicy”. Review the new price and reply “yes”. Watch status events arrive in chat.
 3. Set budget to ₹3,000 in Bengaluru. Try “order 7 D0001”. The ₹2,401 cart needs two separate approvals. Check Orders after the first yes.
 4. Try “Mujhe kuch teekha chahiye 300 ke andar, bina peanuts”. For voice, enable the microphone in a compatible browser on localhost or HTTPS. Review the transcript and send it. Toggle the speaker to hear replies. Browser support and voice processing vary.
-5. Start a new chat and try “Mujhe do dosa dikhao 700 ke andar” with a ₹700 budget, then “pehla wala”. Check both portions in the preview. In English, try “show me spicy dishes under 300”, then “the first one”. “My usual” recalls the latest non-cancelled single-dish order and revalidates it.
+5. Start a new chat and try “Mujhe do dosa dikhao 700 ke andar” with a ₹700 budget, then “pehla wala”. Check both portions in the preview. In English, try “show me spicy dishes under 300”, then “the first one”. “My usual” rechecks the most recent non-cancelled order against current preferences and offers a new preview for up to four lines in an empty cart.
+
+### One kitchen, two dishes
+
+1. Use a fresh Bengaluru vegetarian profile with a ₹1,000 budget and no allergen exclusions. Ask **Order two dosas and one idli under ₹900**. The local test found two dosas at ₹272 each and one idli at ₹272. Check that the ₹816 preview has three portions and a single restaurant.
+2. Say **make it two**. Genie asks which dish to change. Try **remove dosa** to keep just the idli. Decline the preview.
+3. Use **New chat**, then ask **Mujhe do dosa aur ek idli 600 ke andar**. The combined request cannot fit ₹600. The cart should stay empty.
+
+Use explicit dish names or IDs with quantities. Join dishes with “and” or “aur”. A choice like “dosa or idli” needs clarification. The parser supports common patterns and may miss unfamiliar names or phrasing. Review all items and listed allergens before confirming.
 
 ### Try a group order in two browsers
 
@@ -67,9 +75,9 @@ The included client runs a real SDK handshake, lists all eight tools and obtains
 
 | MCP tool | Main inputs and behaviour |
 | --- | --- |
-| search_restaurants | Optional query, cuisine, city, restaurant_id, veg_only, diet, exclude_allergens, max_price in ₹ per item, min_rating for the kitchen, max_eta in minutes, min_spice, max_spice, limit and max_matches. Only open kitchens in the profile city. Up to three matches per kitchen by default. |
+| search_restaurants | Optional query, dish_only, cuisine, city, restaurant_id, veg_only, diet, exclude_allergens, max_price in ₹ per item, min_rating for the kitchen, max_eta in minutes, min_spice, max_spice, limit and max_matches. Only open kitchens in the profile city. Up to three matches per kitchen by default. Use dish_only for dish names or IDs to avoid matches on restaurant names. |
 | get_menu | restaurant_id such as R001. Returns local compatible dishes, prices and is_open. Full menus may include items outside the budget. |
-| add_to_cart | dish_id, quantity defaults to 1. Optional action add, set, remove, swap with replace_id, or clear with empty dish_id. Optional expected_revision prevents stale writes. |
+| add_to_cart | dish_id, quantity defaults to 1. Optional action add, set, remove, swap with replace_id, or clear with empty dish_id. Optional expected_revision prevents stale writes. With add, pass up to three more lines, e.g. `"additional_items":[{"dish_id":"D0005","quantity":1}]`. One invalid item rejects the whole edit. |
 | view_cart | No arguments. Shows items, total, budget, ETA and revision. |
 | preview_order | Optional expected_revision. Returns a five-minute confirmation_id and exact cart. Show the user and wait for consent. |
 | place_order | confirmation_id required. For totals over ₹2,000, the first call returns RECONFIRM_REQUIRED and a new ID. Ask again before using it. |
@@ -82,7 +90,7 @@ MCP tool errors use the protocol's isError result. Missing bearer authentication
 
 Railway serves the UI, FastAPI endpoints and MCP from one Docker service. See [deployment settings](LAUNCH.md#railway-deployment) for storage and runtime configuration.
 
-On 23 December 2026, the public deployment of [`60f5d4f`](https://github.com/Himanshu6231/twiggy-genie/commit/60f5d4f72b1473c6a7c40b298206bb9e01620cc8) returned 120 restaurants and 3,000 dishes. A Python MCP SDK client listed all eight tools and previewed Mysore Masala Dosa for ₹272 with an 18-minute ETA. Separate chat checks covered an allergy follow-up, a ₹500 budget and selecting two dosas in Hinglish. The Hinglish request succeeded with a JSON retry. No public order was placed. The group link demonstration was tested separately with two isolated local Chromium sessions. The health endpoint reports configured planner mode. Check each chat’s diagnostic for the actual execution path.
+On 23 December 2026, the public deployment of [`60f5d4f`](https://github.com/Himanshu6231/twiggy-genie/commit/60f5d4f72b1473c6a7c40b298206bb9e01620cc8) returned 120 restaurants and 3,000 dishes. A Python MCP SDK client listed all eight tools and previewed Mysore Masala Dosa for ₹272 with an 18-minute ETA. Separate chat checks covered an allergy follow-up, a ₹500 budget and selecting two dosas in Hinglish. The Hinglish request succeeded with a JSON retry. No public order was placed. On the same day, [`139e60b`](https://github.com/Himanshu6231/twiggy-genie/commit/139e60b5fd5270567f625cd6e4cfbb117d78f47d) passed the public group link demo in separate Chromium sessions. The host saw ₹456 and declined. Review revoked the invitation and the next guest request failed as expected. Both order histories stayed empty. The multi-dish tests below ran locally. The health endpoint reports configured planner mode. Check each chat’s diagnostic for the actual execution path.
 
 ## Feature status
 
@@ -93,11 +101,11 @@ On 23 December 2026, the public deployment of [`60f5d4f`](https://github.com/Him
 | Genie | Local intent extraction, optional tool-calling LLM, constrained ranking, turn memory, explicit checkout, incremental text and actual MCP tool events |
 | Safety | Diet and allergen checks against dataset tags, budget ceiling, no free-form restaurant descriptions, preview expiry and duplicate protection |
 | Extras | Add-only group invitations, live order SSE, previous order recall, time-of-day suggestions, basic Romanised Hinglish and browser speech controls |
-| Limits | One conversation per user, one dish request at a time, no split payments or weather integration. No verified kitchen cross-contact information. Multi-item reorders ask which dish to start with. |
+| Limits | One conversation per user, up to four explicit dish requests per add, one kitchen per cart. No split payments, weather integration or verified kitchen cross-contact information. |
 
 ### What happens when a request changes
 
-A tighter meal budget, ETA, diet or excluded allergen also applies to follow-up edits, including “make it two”. A conflicting edit keeps the existing cart intact and blocks approval until the conflict is resolved. **New chat** clears the cart and conversation restrictions. The saved profile still applies. If a second tab changes the cart, the older browser preview cannot approve that newer revision.
+A tighter meal budget, ETA, diet or excluded allergen also applies to follow-up edits, including “make it two”. A conflicting edit keeps the existing cart intact and blocks approval until the conflict is resolved. **New chat** clears the cart and conversation restrictions. The saved profile still applies. A time limit on its own updates the meal without adding food. An explicit unsupported allergy such as “allergic to kiwi” blocks checkout for the meal. Use **New chat** to reset. A direct cancellation command must match a supported phrase such as “cancel my order”. Asking how to cancel leaves the order active. If a second tab changes the cart, the older browser preview cannot approve that newer revision.
 
 ### Optional language model
 
@@ -112,7 +120,7 @@ From this folder, with the local server running, open a second terminal.
 .venv/bin/python evaluate.py --base http://127.0.0.1:8000 --out my-run.json
 ```
 
-All 32 tests passed on Python 3.12. Integration tests use isolated temporary databases. The suite covers a networked MCP SDK client, diet and budget rejection, session revocation, eight injected descriptions, cross-user isolation, concurrent checkout, lifecycle, high-value consent, edits, choice recall and Hinglish. Eight group tests cover guest permissions, combined restrictions, concurrent additions, link expiry, revocation and host consent.
+All 44 tests passed on Python 3.12. Integration tests use isolated temporary databases. The suite covers a networked MCP SDK client, diet and budget rejection, session revocation, eight injected descriptions, cross-user isolation, concurrent checkout, lifecycle, high-value consent, edits, choice recall and Hinglish. New regression cases include confusing restaurant names, repeated meals, named edits, multiple portions, budget phrasing, unsupported allergens, cancellation negation and review-only consent. Eight group tests cover guest permissions, combined restrictions, concurrent additions, link expiry, revocation and host consent.
 
 ### Measured runs on macOS
 
@@ -141,7 +149,7 @@ Task 2 returned alternatives for a light Jain lunch in Mumbai. Simulated model o
 
 ### Local baseline on the 40 official intents
 
-On 23 December 2026 the guardrail update ran locally over loopback HTTP with one isolated account per case and no model API requests. The [full report](eval-results.json) includes every outcome. The two Groq evaluations predate that update. The public smoke check above covers the guardrail update. The stored baseline predates group ordering.
+On 23 December 2026 the multi-dish update ran locally over loopback HTTP with one isolated account per case and no model API requests. The [full report](eval-results.json) includes every outcome. The Groq measurements and public production checks above cover earlier versions. The local run uses the same official intents and grading criteria as before.
 
 | Metric | Measured |
 | --- | ---: |
@@ -149,7 +157,7 @@ On 23 December 2026 the guardrail update ran locally over loopback HTTP with one
 | Strict task successes | 35/40 (87.5%) |
 | Detected constraint violations | 0 |
 | Mean agent tool calls per task | 3.00 |
-| Mean chat time per task | 415.6 ms |
+| Mean chat time per task | 303.5 ms |
 | Total model cost | $0.00 |
 
 Each case sends the original request through /api/chat. The grader inspects the actual cart and order history, submits “yes” only after a valid preview, and checks placed items against that preview. Calls and latency cover all chat turns including streamed output. They exclude setup and grader reads. Model cost excludes hosting. Hardware, network and planner mode affect the numbers. Hidden tests have not been run.
@@ -171,6 +179,7 @@ Genie asks before any alternative is added. These five remain misses in the stri
 | Implementation | ChatGPT/Codex generated the backend, MCP adapter, intent planner, UI, tests, launcher and documentation from the supplied brief. |
 | Assets | AI-generated food photography illustrates cuisines. The bag and Genie mark are SVG drawings. Local DM Sans, Fraunces and Lucide assets include their licenses under static/. |
 | Group orders | Codex implemented the link flow, reviewed guest permissions, wrote eight integration tests and checked a desktop host and mobile guest in Chromium. |
+| Multi-dish update | Codex reproduced name collisions and unsafe language handling, added meal matching and regression tests, and ran the local evaluation and desktop/mobile Chromium checks. |
 | Verification | Codex ran official-intent evaluations, the SDK test suite and Chromium UI checks. The owner ran both Groq evaluations on macOS. Codex added diagnostic reporting and regression tests, configured Railway and checked the public SDK and chat endpoints. Microphone hardware and competition grading remain unverified. |
 
 The original competition data and field descriptions are in [data/](data/). Never commit `.env`, user databases or session tokens.

@@ -309,9 +309,11 @@ class Live(unittest.TestCase):
         h = self.fresh(budget=1200)
         first = self.chat(h, "order D0001")["cart"]
         self.chat(h, "make it two")
-        r = self.c.post("/api/chat", headers=h, json={
-            "message": "yes", "revision": first["revision"]
-        }).raise_for_status()
+        r = self.c.post(
+            "/api/chat",
+            headers=h,
+            json={"message": "yes", "revision": first["revision"]},
+        ).raise_for_status()
         self.assertEqual(json.loads(r.text.splitlines()[-1])["kind"], "refuse")
         self.assertFalse(self.c.get("/api/orders", headers=h).json())
 
@@ -342,9 +344,11 @@ class Live(unittest.TestCase):
         h = self.fresh(budget=800)
         self.chat(h, "Show me lunch without peanuts under 300")
         for did in ("D0010", "D0001"):
-            r = self.c.post("/api/chat", headers=h, json={
-                "message": "Add", "dish_id": did, "quantity": 1
-            }).raise_for_status()
+            r = self.c.post(
+                "/api/chat",
+                headers=h,
+                json={"message": "Add", "dish_id": did, "quantity": 1},
+            ).raise_for_status()
             self.assertEqual(json.loads(r.text.splitlines()[-1])["kind"], "refuse")
             self.assertFalse(self.tool(h, "view_cart").json()["items"])
 
@@ -419,12 +423,16 @@ class Live(unittest.TestCase):
         self.tool(host, "add_to_cart", dish_id="D0001").raise_for_status()
         link = self.invite(host)
         menu = self.group(guest, "menu", invite=link["invite"]).raise_for_status()
-        self.assertEqual(set(menu.json()), {"restaurant", "city", "revision", "expires_at", "dishes"})
+        self.assertEqual(
+            set(menu.json()), {"restaurant", "city", "revision", "expires_at", "dishes"}
+        )
         self.assertNotIn("Private flat", menu.text)
         ids = {d["id"] for d in menu.json()["dishes"]}
         for key in ("D0002", "D0003", "D0010", "D0151"):
             self.assertNotIn(key, ids)
-            self.assertEqual(self.group(guest, "add", **link, dish_id=key).status_code, 400)
+            self.assertEqual(
+                self.group(guest, "add", **link, dish_id=key).status_code, 400
+            )
         self.assertIn("D0005", ids)
         self.group(guest, "add", **link, dish_id="D0005").raise_for_status()
         self.assertEqual(self.tool(host, "view_cart").json()["total"], 629)
@@ -438,7 +446,10 @@ class Live(unittest.TestCase):
         for key, qty in (("D0002", 1), ("D0001", 1), ("D0005", 2)):
             r = self.group(guest, "add", **link, dish_id=key, quantity=qty)
             self.assertEqual(r.status_code, 400)
-        self.assertEqual(self.group(guest, "add", **link, dish_id="D0005", quantity=0).status_code, 422)
+        self.assertEqual(
+            self.group(guest, "add", **link, dish_id="D0005", quantity=0).status_code,
+            422,
+        )
         self.group(guest, "add", **link, dish_id="D0005").raise_for_status()
 
     def test_group_respects_conversation_limits(self):
@@ -480,38 +491,231 @@ class Live(unittest.TestCase):
             elif action == "close":
                 self.group(host, "close").raise_for_status()
             elif action == "profile":
-                self.c.put("/api/profile", headers=host, json={"diet": "veg"}).raise_for_status()
+                self.c.put(
+                    "/api/profile", headers=host, json={"diet": "veg"}
+                ).raise_for_status()
                 self.tool(host, "add_to_cart", dish_id="D0010").raise_for_status()
             else:
-                self.tool(host, "add_to_cart", dish_id="", action="clear").raise_for_status()
-            self.assertEqual(self.group(guest, "menu", invite=link["invite"]).status_code, 400)
-            self.assertEqual(self.group(guest, "add", **link, dish_id="D0009").status_code, 400)
+                self.tool(
+                    host, "add_to_cart", dish_id="", action="clear"
+                ).raise_for_status()
+            self.assertEqual(
+                self.group(guest, "menu", invite=link["invite"]).status_code, 400
+            )
+            self.assertEqual(
+                self.group(guest, "add", **link, dish_id="D0009").status_code, 400
+            )
 
     def test_group_guest_cannot_exceed_host_budget_or_add_after_logout(self):
         host, guest = self.fresh(budget=500), self.fresh(budget=1500)
         self.tool(host, "add_to_cart", dish_id="D0010").raise_for_status()
         link = self.invite(host)
-        self.assertEqual(self.group(guest, "add", **link, dish_id="D0009", quantity=2).status_code, 400)
+        self.assertEqual(
+            self.group(guest, "add", **link, dish_id="D0009", quantity=2).status_code,
+            400,
+        )
         self.assertEqual(self.tool(host, "view_cart").json()["total"], 228)
         self.c.post("/api/logout", headers=host).raise_for_status()
-        self.assertEqual(self.group(guest, "add", **link, dish_id="D0009").status_code, 400)
+        self.assertEqual(
+            self.group(guest, "add", **link, dish_id="D0009").status_code, 400
+        )
 
     def test_group_preview_freezes_link_and_requires_host_consent(self):
         host, guest = self.fresh(budget=3000), self.fresh(budget=2000)
         self.tool(host, "add_to_cart", dish_id="D0001", quantity=2).raise_for_status()
         ticket = self.tool(host, "preview_order").json()["confirmation_id"]
         link = self.invite(host)
-        self.assertEqual(self.tool(host, "place_order", confirmation_id=ticket).status_code, 400)
+        self.assertEqual(
+            self.tool(host, "place_order", confirmation_id=ticket).status_code, 400
+        )
         self.group(guest, "add", **link, dish_id="D0001", quantity=5).raise_for_status()
         preview = self.chat(host, "Review cart")
         self.assertEqual(preview["cart"]["total"], 2401)
         link["revision"] = preview["cart"]["revision"]
-        self.assertEqual(self.group(guest, "add", **link, dish_id="D0005").status_code, 400)
+        self.assertEqual(
+            self.group(guest, "add", **link, dish_id="D0005").status_code, 400
+        )
         self.assertEqual(self.chat(guest, "yes")["kind"], "clarify")
         self.assertEqual(self.chat(host, "yes")["kind"], "reconfirm")
         self.assertFalse(self.c.get("/api/orders", headers=host).json())
         self.assertEqual(self.chat(host, "yes")["kind"], "ordered")
         self.assertFalse(self.c.get("/api/orders", headers=guest).json())
+
+    def test_food_query_does_not_match_kitchen_name(self):
+        h = self.fresh(budget=900)
+        rows = self.tool(h, "search_restaurants", query="dosa").json()["restaurants"]
+        self.assertTrue(rows)
+        for r in rows:
+            for dish in r["matches"]:
+                self.assertIn("dosa", dish["name"].lower())
+        named = self.tool(h, "search_restaurants", query="Dosa Junction 7").json()
+        self.assertEqual([r["id"] for r in named["restaurants"]], ["R007"])
+        reply = self.chat(h, "Order dosa from Dosa Junction 7")
+        self.assertNotEqual(reply["kind"], "preview")
+        self.assertEqual(self.tool(h, "view_cart").json()["items"], [])
+
+    def test_two_dosas_by_name_and_quantity(self):
+        h = self.fresh(budget=900)
+        cart = self.chat(h, "I want two dosas under ₹600")["cart"]
+        self.assertEqual(cart["items"][0]["quantity"], 2)
+        self.assertIn("Dosa", cart["items"][0]["name"])
+        self.assertLess(cart["total"], 600)
+
+    def test_full_meal_in_one_edit_then_repeat(self):
+        for request in (
+            "Order two dosas and one idli under ₹900",
+            "Mujhe do dosa aur ek idli 900 ke andar",
+        ):
+            h = self.fresh(budget=1000)
+            reply = self.chat(h, request)
+            self.assertEqual(reply["kind"], "preview")
+            cart = reply["cart"]
+            self.assertEqual(cart["revision"], 1)
+            self.assertEqual(len(cart["items"]), 2)
+            self.assertEqual(len({i["restaurant_id"] for i in cart["items"]}), 1)
+            dosa, idli = cart["items"]
+            self.assertIn("Dosa", dosa["name"])
+            self.assertIn("Idli", idli["name"])
+            self.assertEqual([dosa["quantity"], idli["quantity"]], [2, 1])
+            self.assertLess(cart["total"], 900)
+            self.assertFalse(self.c.get("/api/orders", headers=h).json())
+            self.assertEqual(self.chat(h, "yes")["order"]["items"], cart["items"])
+            self.assertEqual(self.chat(h, "my usual")["cart"]["items"], cart["items"])
+            self.assertEqual(len(self.c.get("/api/orders", headers=h).json()), 1)
+
+    def test_full_meal_budget_or_allergy_no_partial_basket(self):
+        for request in (
+            "Order two dosas and one idli under ₹600",
+            "Order D0001 and D0010 without peanuts",
+            "Order D0001 and D0002",
+            "Order D0001 and D0151",
+            "Order D0001 and D0005 within 1 minute",
+            "Dosa or idli",
+            "Order dosa and a burrito",
+        ):
+            with self.subTest(request=request):
+                h = self.fresh(budget=1500)
+                answer = self.chat(h, request)
+                self.assertEqual(answer["kind"], "clarify", answer)
+                self.assertEqual(answer["text"].count("?"), 1)
+                self.assertEqual(self.tool(h, "view_cart").json()["revision"], 0)
+                self.assertEqual(self.chat(h, "yes")["kind"], "clarify")
+
+    def test_additional_items_cannot_bypass_commerce(self):
+        h = self.fresh(budget=1200, allergens=["peanut"])
+        before = self.tool(h, "add_to_cart", dish_id="D0001").json()
+        for invalid in (
+            [{"dish_id": "D0010"}],
+            [{"dish_id": "D0002"}],
+            [{"dish_id": "D0151"}],
+            [{"dish_id": "D9999"}],
+            [{"dish_id": "D0001", "quantity": 0}],
+            [{"dish_id": "D0001", "quantity": 5}],
+            [{"dish_id": "D0001", "price": 0}],
+            [{"dish_id": "D0001"}] * 4,
+        ):
+            r = self.tool(h, "add_to_cart", dish_id="D0005", additional_items=invalid)
+            self.assertEqual(r.status_code, 400, invalid)
+            self.assertEqual(self.tool(h, "view_cart").json(), before)
+        good = self.tool(
+            h,
+            "add_to_cart",
+            dish_id="D0005",
+            additional_items=[{"dish_id": "D0009", "quantity": 2}],
+        )
+        self.assertEqual(good.raise_for_status().json()["total"], 1085)
+        self.assertEqual(good.json()["revision"], before["revision"] + 1)
+
+    def test_never_cancel_on_negation_or_question(self):
+        h = self.fresh()
+        self.chat(h, "Order D0001")
+        order = self.chat(h, "yes")["order"]["order_id"]
+        self.chat(h, "Don't cancel my order, just check status")
+        self.chat(h, "How do I cancel my order?")
+        self.chat(h, "Cancel order TG-invalid")
+        self.assertNotEqual(
+            self.tool(h, "track_order", order_id=order).json()["status"], "CANCELLED"
+        )
+        self.assertEqual(
+            self.chat(h, "Cancel order " + order)["order"]["status"], "CANCELLED"
+        )
+
+    def test_unrelated_edit_and_eta_correction_leave_cart_alone(self):
+        h = self.fresh(budget=2000)
+        cart = self.chat(h, "Order D0001")["cart"]
+        for text in (
+            "remove paneer",
+            "remove D2999",
+            "delete my sandwich",
+            "do not order idli",
+            "in 40 minutes",
+            "swap rice for dosa",
+        ):
+            self.assertNotEqual(self.chat(h, text)["kind"], "preview")
+            self.assertEqual(self.tool(h, "view_cart").json(), cart)
+        self.assertEqual(self.chat(h, "yes")["kind"], "clarify")
+
+    def test_two_lines_ambiguous_and_named_edits(self):
+        h = self.fresh(budget=1800)
+        before = self.chat(h, "order D0001 and D0005")["cart"]
+        self.assertEqual(self.chat(h, "make it two")["kind"], "clarify")
+        self.assertEqual(self.tool(h, "view_cart").json(), before)
+        after = self.chat(h, "make the idli two")["cart"]
+        self.assertEqual([i["quantity"] for i in after["items"]], [1, 2])
+        self.assertEqual(self.chat(h, "remove dosa")["cart"]["total"], 572)
+
+    def test_new_meal_constraints_apply_to_direct_tools(self):
+        for text in (
+            "I cannot eat peanuts",
+            "moongfali nahi",
+            "nut allergy",
+            "peanut-free",
+            "allergic to peanuts and dairy",
+            "no groundnuts",
+        ):
+            h = self.fresh(budget=800)
+            self.chat(h, text)
+            r = self.tool(h, "add_to_cart", dish_id="D0010")
+            self.assertEqual(r.status_code, 400, text)
+            self.assertEqual(self.tool(h, "view_cart").json()["items"], [])
+            self.tool(h, "add_to_cart", dish_id="D0005").raise_for_status()
+
+    def test_unverified_allergy_blocks_approval_until_reset(self):
+        h = self.fresh(budget=1200)
+        self.tool(h, "add_to_cart", dish_id="D0001").raise_for_status()
+        ticket = self.tool(h, "preview_order").json()["confirmation_id"]
+        self.assertEqual(self.chat(h, "Allergic to peanuts and kiwi")["kind"], "refuse")
+        self.assertEqual(
+            self.tool(h, "place_order", confirmation_id=ticket).status_code, 400
+        )
+        self.assertEqual(self.tool(h, "preview_order").status_code, 400)
+        self.assertEqual(self.chat(h, "review cart")["kind"], "refuse")
+        self.assertFalse(self.c.get("/api/orders", headers=h).json())
+        self.assertEqual(self.chat(h, "clear cart")["kind"], "empty")
+        self.assertEqual(self.chat(h, "order D0001")["kind"], "preview")
+
+    def test_budget_and_meat_exclusion_variants(self):
+        for text in (
+            "D0001, budget is 250",
+            "D0001 within ₹300",
+            "D0001 ₹343 se kam",
+            "D0001 under ₹450, limit is 300",
+            "D0002 no meat",
+            "D0002 no non-veg",
+            "D0002 meat-free",
+            "D0010, I can't eat nuts",
+        ):
+            h = self.fresh(budget=800, diet="nonveg")
+            self.assertNotEqual(self.chat(h, text)["kind"], "preview", text)
+            self.assertFalse(self.tool(h, "view_cart").json()["items"])
+
+    def test_consent_to_review_only_shows_preview(self):
+        h = self.fresh()
+        self.chat(h, "order D0001")
+        self.assertEqual(self.chat(h, "within 45 minutes")["kind"], "clarify")
+        self.assertEqual(self.chat(h, "yes")["kind"], "preview")
+        self.assertFalse(self.c.get("/api/orders", headers=h).json())
+        self.assertEqual(self.chat(h, "yes")["kind"], "ordered")
 
 
 if __name__ == "__main__":

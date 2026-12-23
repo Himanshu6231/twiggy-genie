@@ -72,6 +72,14 @@ ALIASES = {
     "walnut": "tree_nut",
     "shrimp": "shellfish",
     "prawn": "shellfish",
+    "prawns": "shellfish",
+    "shrimps": "shellfish",
+    "crab": "shellfish",
+    "crabs": "shellfish",
+    "pistachio": "tree_nut",
+    "pistachios": "tree_nut",
+    "hazelnut": "tree_nut",
+    "hazelnuts": "tree_nut",
 }
 
 
@@ -240,7 +248,21 @@ def search(
     city=None,
     limit=20,
     max_matches=3,
+    dish_only=False,
 ):
+    # A kitchen called Dosa Junction can sell desserts. A dish query should
+    # never select those by accident, even when there is no local match.
+    term = query.strip().casefold()
+    by_id = bool(re.fullmatch(r"d\d{4}", term))
+    match_name = re.compile(r"(?<!\w)" + re.escape(term) + r"(?!\w)").search
+    dish_only = (
+        dish_only
+        or by_id
+        or (
+            bool(term)
+            and any(match_name(d["name"].casefold()) for d in dishes.values())
+        )
+    )
     blocked = set(normalize(exclude_allergens or [])) | set(p.allergens)
     rows = []
     for rid, r in restaurants.items():
@@ -268,11 +290,14 @@ def search(
                 continue
             if not min_spice <= d["spice_level"] <= max_spice:
                 continue
-            if query and not any(
-                query.lower() in s.lower()
-                for s in [r["name"], r["cuisine"], d["name"], d["id"]]
-            ):
-                continue
+            if term:
+                if by_id and d["id"].casefold() != term:
+                    continue
+                if not by_id and not match_name(d["name"].casefold()):
+                    if dish_only or not any(
+                        term in r[k].casefold() for k in ("name", "cuisine", "id")
+                    ):
+                        continue
             item = project(p, d)
             if max_eta is None or item["eta_minutes"] <= max_eta:
                 matches.append(item)

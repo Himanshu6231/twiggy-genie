@@ -65,6 +65,12 @@ A model can misread text. The server binds approval to the owner, cart revision 
 **When does Genie ask instead of acting?**<br>
 “Make it two” with an empty cart needs a dish name. With exactly one item it updates the quantity and previews again. A missing meal triggers a question or clearly labelled alternatives. A fresh yes is needed after edits.
 
+**How do you keep a multi-dish order within budget?**<br>
+I compare the possible totals at each kitchen while keeping the best meal at each total. The cart accepts the winning combination in one transaction. Try “two dosas and one idli” in Bengaluru with a ₹1,000 profile. An ₹816 meal fits under ₹900. At ₹600 the whole request fails and the cart stays unchanged. Start a new chat between the two attempts.
+
+**What did the official evaluation miss?**<br>
+The seeded Dosa Junction 7 sells desserts. A search for “dosa” could match the restaurant name and select gulab jamun. Genie now restricts dish requests to food names or IDs. A regression test also checks that searching for the restaurant itself still works.
+
 **Which evaluation failed and what changed?**<br>
 In the first Groq run, “get me a light Jain lunch” returned alternatives. We reproduced the miss by simulating a model that treated “lunch” as a dish or guessed a cuisine. Genie now drops these guesses for broad meal requests and keeps dietary and spice filters. The paced run passed this case. The five remaining misses involve unavailable dishes, so we count them as misses even when Genie handles them safely.
 

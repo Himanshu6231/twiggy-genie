@@ -10,7 +10,9 @@ import time
 from contextlib import contextmanager
 from typing import Literal
 
-from catalog import Dish, Profile, Schema, check, dishes, project
+from pydantic import Field
+
+from catalog import Dish, Profile, Schema, check, dishes, fits, project
 
 DB = os.getenv("DB_PATH", "twiggy.db")
 STEP = max(1, int(os.getenv("ORDER_STEP_SECONDS", "20")))
@@ -198,6 +200,31 @@ def view(uid):
 Action = Literal["add", "set", "remove", "swap", "clear"]
 
 
+class Portion(Schema):
+    dish_id: str = Field(pattern=r"^D[0-9]{4}$")
+    quantity: int = Field(default=1, ge=1, le=50)
+
+
+def check_meal(row, cart):
+    """Also enforce restrictions already recorded by Genie across clients."""
+    state = json.loads(row["context"])
+    if state.get("unverified"):
+        raise ValueError(
+            "I can’t verify that restriction. Clear the cart to start a new meal."
+        )
+    if cart["total"] > state.get("cap", cart["budget"]):
+        raise ValueError("That exceeds your current meal budget.")
+    if cart["eta_minutes"] > state.get("max_eta", cart["eta_minutes"]):
+        raise ValueError("That exceeds your current delivery time limit.")
+    for line in cart["items"]:
+        if set(state.get("avoid", [])).intersection(line["allergens"]):
+            raise ValueError(
+                "That conflicts with the current meal’s allergen exclusions."
+            )
+        if not fits(line, state.get("diet", "nonveg")):
+            raise ValueError("That conflicts with the current meal’s diet.")
+
+
 def edit(
     uid,
     dish_id,
@@ -205,6 +232,7 @@ def edit(
     action: Action = "add",
     replace_id=None,
     expected_revision=None,
+    additional_items=None,
 ):
     with db() as c:
         row = user(c, uid)
@@ -225,7 +253,17 @@ def edit(
             items[dish_id] = quantity + (
                 0 if action == "set" else items.get(dish_id, 0)
             )
+        if additional_items:
+            if action != "add":
+                raise ValueError("Additional items require the add action.")
+            for portion in additional_items:
+                items[portion.dish_id] = (
+                    items.get(portion.dish_id, 0) + portion.quantity
+                )
+        # Validate the entire proposed cart before writing even the first line.
         result = snapshot(row, items)
+        if action in ("add", "swap", "set"):
+            check_meal(row, result)
         save(c, uid, items)
         result["revision"] += 1
         return result
@@ -256,7 +294,9 @@ def mint(c, uid, rev, second=False):
 
 def preview(uid, expected_revision=None):
     with db() as c:
-        cart = snapshot(user(c, uid))
+        row = user(c, uid)
+        cart = snapshot(row)
+        check_meal(row, cart)
         if not cart["items"]:
             raise ValueError("Your cart is empty")
         if expected_revision is not None and expected_revision != cart["revision"]:
@@ -286,6 +326,7 @@ def place(uid, confirmation_id):
                 "Invalid, used or expired confirmation. Preview your cart again."
             )
         cart = snapshot(row)
+        check_meal(row, cart)
         if not cart["items"]:
             raise ValueError("Cart is empty")
         if cart["total"] > 2000 and not ticket["second"]:

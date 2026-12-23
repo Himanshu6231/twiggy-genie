@@ -57,6 +57,14 @@ POST `/api/group/add` checks the invitation, revision, menu and quantity (1–5)
 
 Previewing the cart revokes the invitation in the transaction that creates the confirmation ID. A simultaneous guest addition either arrives first and changes the revision, or arrives after closure and fails. Only the host can approve. The eight MCP schemas stay unchanged.
 
+## Combining dishes
+
+Genie recognizes up to four explicit lines and calls `search_restaurants` for each through MCP. Dish searches match dish names and IDs. In the seed, Dosa Junction 7 sells desserts, so matching the restaurant name alone could put a sweet in a dosa order.
+
+For each kitchen, `meal.py` keeps the highest-scoring partial meal at each reachable subtotal. Each next dish extends only meals from that kitchen. The planner drops over-budget combinations and returns the best complete match, with lower cost breaking a tie. This avoids choosing a highly rated first dish that leaves too little money for the rest. It uses the same price, rating and ETA score as single-dish ranking.
+
+Genie sends one `add_to_cart` call with the first item, optional `additional_items` and the expected revision. SQLite validates the merged snapshot and writes once. A failed item, budget conflict or stale revision cannot leave a partial edit. Successful edits invalidate old approvals. The preview still requires explicit consent, including a second approval above ₹2,000. The optional arguments preserve existing single-item clients and all eight tool names.
+
 ## Confirmation and safety
 
 ```mermaid
@@ -76,7 +84,7 @@ An LLM cannot authorize checkout. A model may supply search preferences. The cha
 
 Genie stores the preview revision alongside its pending confirmation ID. If a browser sends an older revision with “yes”, Genie refuses before calling the order tool. A second high-value prompt retains the same revision. Cart edits and profile saves invalidate the ticket. Re-previewing replaces it. Placement rechecks the snapshot and consumes the approval in the same transaction as the order insert and cart reset. Simultaneous attempts therefore create at most one order. If the browser loses a response, inspect Orders before trying again.
 
-The profile budget is a hard ceiling. A typed request can tighten it. Genie carries stricter diet, allergen, budget and ETA limits through the conversation, validates edits against the remaining cart and checks the full cart before showing another preview. A new chat resets these temporary restrictions. For independent MCP clients, the profile defines the enforced limits and the external assistant must preserve any extra request filters. The server computes totals from original prices and accepts no caller-provided prices. The simulation charges no taxes or delivery fees. Only one kitchen can serve a cart. A single-line swap may move to another one. Failed mutations roll back intact.
+The profile budget is a hard ceiling. A typed request can tighten it. Genie carries stricter diet, allergen, budget and ETA limits through the conversation, validates edits against the remaining cart and checks the full cart before showing another preview. A new chat resets these temporary restrictions. Commerce checks the saved profile and meal limits already recorded by Genie when adding, previewing and placing. A standalone MCP search is read-only. An external assistant must carry its own extra search preferences into later turns. The server computes totals from original prices and accepts no caller-provided prices. The simulation charges no taxes or delivery fees. Only one kitchen can serve a cart. A single-line swap may move to another one. Failed mutations roll back intact.
 
 Only whitelisted restaurant fields enter memory. Free-form descriptions are discarded before serialization and are never placed into a model prompt. The chat provider sees the request text and a constrained preference schema. Restaurant names and user-facing text are escaped in the browser. Dataset allergens are labels, with aliases normalized on input. Jain requires both vegetarian and Jain-friendly flags. Eggetarians may have veg and egg. The app cannot verify undeclared ingredients or cross-contact.
 

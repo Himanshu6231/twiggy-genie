@@ -34,6 +34,7 @@ def open_group(req: Request, body: OpenGroup):
     with shop.db() as c:
         host = shop.user(c, uid)
         cart = shop.snapshot(host)
+        shop.check_meal(host, cart)
         if cart["revision"] != body.revision:
             raise ValueError("Your cart changed. Refresh before sharing.")
         if not cart["items"]:
@@ -41,7 +42,9 @@ def open_group(req: Request, body: OpenGroup):
         kitchen = cart["items"][0]["restaurant_id"]
         invite = secrets.token_urlsafe(32)
         expires = time.time() + LIFETIME
-        c.execute("DELETE FROM group_links WHERE uid=? OR expires<=?", (uid, time.time()))
+        c.execute(
+            "DELETE FROM group_links WHERE uid=? OR expires<=?", (uid, time.time())
+        )
         c.execute(
             "INSERT INTO group_links VALUES (?,?,?,?)",
             (uid, shop.digest(invite), kitchen, expires),
@@ -60,7 +63,8 @@ def status(req: Request):
     with shop.db() as c:
         uid = req.state.uid
         link = c.execute(
-            "SELECT expires FROM group_links WHERE uid=? AND expires>?", (uid, time.time())
+            "SELECT expires FROM group_links WHERE uid=? AND expires>?",
+            (uid, time.time()),
         ).fetchone()
         return {
             "expires_at": link["expires"] if link else None,
@@ -89,6 +93,7 @@ def shared_menu(c, guest_uid, invite):
     owner = cat.Profile.model_validate_json(host["profile"])
     state = json.loads(host["context"])
     cart = shop.snapshot(host)
+    shop.check_meal(host, cart)
     kitchen = link["restaurant"]
     cap = min(owner.budget, state.get("cap", owner.budget))
     remaining = min(guest.budget, cap - cart["total"])
@@ -97,7 +102,9 @@ def shared_menu(c, guest_uid, invite):
     # delivery address, profile, private cart lines, session or confirmation ID.
     options = []
     for dish in cat.menu(owner, kitchen)["dishes"]:
-        if not cat.fits(dish, guest.diet) or not cat.fits(dish, state.get("diet", "nonveg")):
+        if not cat.fits(dish, guest.diet) or not cat.fits(
+            dish, state.get("diet", "nonveg")
+        ):
             continue
         if avoid.intersection(dish["allergens"]) or dish["price"] > remaining:
             continue
@@ -131,6 +138,6 @@ def contribute(req: Request, body: Contribution):
             raise ValueError("That choice no longer fits the group order.")
         items = json.loads(host["cart"])
         items[body.dish_id] = items.get(body.dish_id, 0) + body.quantity
-        shop.snapshot(host, items)
+        shop.check_meal(host, shop.snapshot(host, items))
         shop.save(c, host["uid"], items)
         return {"added": dish["name"], "quantity": body.quantity}
