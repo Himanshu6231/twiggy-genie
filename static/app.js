@@ -440,14 +440,13 @@ document.addEventListener("click", async (event) => {
     if (act === "bag") $("#cart").scrollIntoView({ behavior: "smooth" });
     if (act === "home") show("home");
     if (act === "new") {
-      if (cart.items.length) {
-        if (!confirm("Clear your cart and start over?")) return;
-        await tool("add_to_cart", {
-          dish_id: "",
-          action: "clear",
-          expected_revision: cart.revision,
-        });
-      }
+      if (cart.items.length && !confirm("Clear your cart and start over?")) return;
+      // Also clear any pending suggestions and meal filters in an empty cart.
+      await tool("add_to_cart", {
+        dish_id: "",
+        action: "clear",
+        expected_revision: cart.revision,
+      });
       location.reload();
     }
     if (act === "explore") explore();

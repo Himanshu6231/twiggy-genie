@@ -1,18 +1,30 @@
 # Twiggy Genie
 
-Order simulated meals in six Indian cities using a chat window or any authenticated Streamable HTTP MCP client. The bundled India AI Open v1 data contains 120 restaurants and 3,000 dishes. No real payments or deliveries take place.
+**[Try Genie](https://twiggy-genie-production-34f7d34f.up.railway.app) · [Service health](https://twiggy-genie-production-34f7d34f.up.railway.app/health) · [API explorer](https://twiggy-genie-production-34f7d34f.up.railway.app/docs) · [MCP setup](#connect-an-external-mcp-client)**
 
-**Start here** · [Architecture](ARCHITECTURE.md) · [Deployment & walkthrough](LAUNCH.md) · [Measured results](eval-results.json) · [Dataset](data/README.md)
+Ask for a meal in English or Hinglish. Genie searches 3,000 dishes from 120 restaurants across six Indian cities. It shows a cart with price, allergens and ETA, then waits for approval. All orders are simulated.
+
+### A one-minute demo
+
+Open the [live app](https://twiggy-genie-production-34f7d34f.up.railway.app) in a private window. You can use the default Bengaluru guest account without registering.
+
+1. Send **Order something spicy under ₹300 in 30 minutes, vegetarian and no peanuts**.
+2. Expand the tool trace. Check the dish, listed allergens, ETA and total in the preview.
+3. Reply **no** to keep the cart without ordering, or **yes** to place a simulated order and follow its progress.
+
+The browser and external clients use the same eight MCP tools. For the high-value checkout, voice and memory demos, see [Test login and demo](#test-login-and-demo).
+
+[Architecture](ARCHITECTURE.md) · [Deployment and walkthrough](LAUNCH.md) · [Evaluation](#tests-and-evaluation) · [Dataset](data/README.md) · [AI usage](#ai-usage-log)
 
 ## Run on macOS
 
-Install Python 3.12 and open this folder in VS Code. In Terminal run
+Install Python 3.12. From the repository root in VS Code, run
 
 ```bash
 bash run.sh
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000). The script creates a virtual environment, installs dependencies and creates a local .env from .env.example. Stop with Control-C. Python is the only runtime needed. The local planner works without a key.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). The script creates a virtual environment, installs dependencies and creates a local `.env` from [`.env.example`](.env.example). Stop with Control-C. Python is the only runtime needed. The local planner works without a key.
 
 For other systems, create a virtual environment, install with `python -m pip install -r requirements.txt` and run `python -m uvicorn server:app --port 8000`. Use `--env-file .env` to load a local configuration.
 
@@ -24,24 +36,24 @@ Guest mode provisions a new isolated test account on the first visit in each fre
 2. Clear the cart. Set budget to ₹1,500. Ask for “order paneer”, “make it two”, then “swap the paneer for something less spicy”. Review the new price and reply “yes”. Watch status events arrive in chat.
 3. Set budget to ₹3,000 in Bengaluru. Try “order 7 D0001”. The ₹2,401 cart needs two separate approvals. Check Orders after the first yes.
 4. Try “Mujhe kuch teekha chahiye 300 ke andar, bina peanuts”. For voice, enable the microphone in a compatible browser on localhost or HTTPS. Review the transcript and send it. Toggle the speaker to hear replies. Browser support and voice processing vary.
-5. Try “show me spicy dishes under 300”, then “the first one”. “My usual” recalls the latest non-cancelled single-dish order and revalidates it.
+5. Start a new chat and try “Mujhe do dosa dikhao 700 ke andar” with a ₹700 budget, then “pehla wala”. Check both portions in the preview. In English, try “show me spicy dishes under 300”, then “the first one”. “My usual” recalls the latest non-cancelled single-dish order and revalidates it.
 
 ## Connect an external MCP client
 
-Request a fresh seven-day token. Each request creates a separate account. Replace the base URL with the public origin for a deployment.
+Request a fresh seven-day token. Each request creates a separate account. For a local test, change `BASE` to `http://127.0.0.1:8000`. Use the same host for the token and MCP session.
 
 ```bash
-BASE=http://127.0.0.1:8000
+BASE=https://twiggy-genie-production-34f7d34f.up.railway.app
 curl -fsS "$BASE/api/eval/token" -H 'Content-Type: application/json' \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
 
-The response has the shape `{"token":"..."}`. Set the client transport to Streamable HTTP, URL to `http://127.0.0.1:8000/mcp`, and header to `Authorization: Bearer <token>`. Supply the token privately in the client. Keep it out of Git. Use the exact path without a trailing slash. A browser address bar does not perform MCP initialization.
+The response has the shape `{"token":"..."}`. Set the client transport to Streamable HTTP, URL to `https://twiggy-genie-production-34f7d34f.up.railway.app/mcp` (locally `http://127.0.0.1:8000/mcp`), and header to `Authorization: Bearer <token>`. Supply the token privately in the client. Keep it out of Git. Use the exact path without a trailing slash. A browser address bar does not perform MCP initialization.
 
 The included client runs a real SDK handshake, lists all eight tools and obtains a safe preview. It leaves the cart unplaced.
 
 ```bash
-.venv/bin/python smoke.py http://127.0.0.1:8000
+.venv/bin/python smoke.py "$BASE"
 ```
 
 | MCP tool | Main inputs and behaviour |
@@ -57,6 +69,12 @@ The included client runs a real SDK handshake, lists all eight tools and obtains
 
 MCP tool errors use the protocol's isError result. Missing bearer authentication yields HTTP 401. Profile cities are Bengaluru, Mumbai, Delhi, Hyderabad, Chennai and Pune. Diets are veg, jain, eggetarian and nonveg. The latter allows all veg types. Unsupported profile allergens fail validation. Use GET /docs for the REST interface. GET /health reports the planner configuration and seed counts.
 
+### Production checks
+
+Railway serves the UI, FastAPI endpoints and MCP from one Docker service. See [deployment settings](LAUNCH.md#railway-deployment) for storage and runtime configuration.
+
+On 23 December 2026, the public deployment of [`e321ddd`](https://github.com/Himanshu6231/twiggy-genie/commit/e321ddd30d9768ff514bb148ca667816c4c8d6b6) returned 120 restaurants and 3,000 dishes. A Python MCP SDK client obtained a fresh token, listed all eight tools and previewed Mysore Masala Dosa for ₹272 with an 18-minute ETA. A separate Groq chat request returned `hybrid`, `tool_ok` and four tool calls. In a fresh browser session, the **Spicy under ₹300** shortcut showed a ₹114 Pav Bhaji preview. **No thanks** left the cart editable. None of these checks placed an order. The health endpoint reports configuration only. Check the final chat event for the actual planner used.
+
 ## Feature status
 
 | Area | Implementation |
@@ -67,6 +85,10 @@ MCP tool errors use the protocol's isError result. Missing bearer authentication
 | Safety | Diet and allergen checks against dataset tags, budget ceiling, no free-form restaurant descriptions, preview expiry and duplicate protection |
 | Extras | Live order SSE, previous order recall, time-of-day suggestions, basic Romanised Hinglish and browser speech controls |
 | Limits | One conversation per user, one dish request at a time, no shared carts or weather integration. No verified kitchen cross-contact information. Multi-item reorders ask which dish to start with. |
+
+### What happens when a request changes
+
+A tighter meal budget, ETA, diet or excluded allergen also applies to follow-up edits, including “make it two”. A conflicting edit keeps the existing cart intact and blocks approval until the conflict is resolved. **New chat** clears the cart and conversation restrictions. The saved profile still applies. If a second tab changes the cart, the older browser preview cannot approve that newer revision.
 
 ### Optional language model
 
@@ -81,23 +103,36 @@ From this folder, with the local server running, open a second terminal.
 .venv/bin/python evaluate.py --base http://127.0.0.1:8000 --out my-run.json
 ```
 
-The suite uses isolated temporary databases. Fourteen tests passed under Python 3.12, including a networked MCP SDK client, diet and budget rejection, session revocation, eight injected descriptions, cross-user isolation, concurrent checkout, lifecycle, high-value consent, edits, choice recall and Hinglish.
+All 24 tests passed on Python 3.12. Integration tests use isolated temporary databases. The suite covers a networked MCP SDK client, diet and budget rejection, session revocation, eight injected descriptions, cross-user isolation, concurrent checkout, lifecycle, high-value consent, edits, choice recall and Hinglish.
 
-### Live provider evaluation
+### Measured runs on macOS
 
-For a [Groq plan](https://console.groq.com/docs/rate-limits) with 10 requests per minute, start with a fresh quota window. Leave the app server running and use a second terminal.
+These runs used a local server with Groq enabled. They are separate from the Railway checks above. Each processed all 40 official intents and detected zero constraint violations.
+
+| 23 Dec 2026 | Strict passes | Hybrid / local / fallback | Calls per task | Mean chat time | Estimated model cost |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Initial, unpaced | 34/40 | 10 / 5 / 25 | 2.95 | 297.7 ms | Unknown |
+| After planner update, paced | **35/40 (87.5%)** | **35 / 5 / 0** | 3.00 | 543.7 ms | $0.00633784 |
+
+The paced run made 35 provider attempts. Five clarification turns ran locally. Elapsed time was 261.34 seconds including pacing. The cost is a token-based estimate. These figures come from the developer’s terminal summary. The [checked-in report](eval-results.json) is the separately reproducible local baseline.
+
+### Reproduce the provider run
+
+For a [Groq plan](https://console.groq.com/docs/rate-limits) with 10 requests per minute, start with a fresh quota window. The measured run used port 8001. Use port 8000 instead if you started the server with `bash run.sh`. Set the provider variables before startup and run this in a second terminal.
 
 ```bash
-.venv/bin/python evaluate.py --pace 7 --out hosted-run.json
+.venv/bin/python evaluate.py --base http://127.0.0.1:8001 --pace 7 --out hosted-run.json
 ```
 
 The optional pause is in seconds between cases after a model request. It accounts for multiple attempts and integer Retry-After headers. Check your plan's daily and token limits as well. The report separates wall time from chat latency and records planner counts, sanitized failure categories, provider attempts, ignored model search fields and known cost estimates. A null total means incomplete cost data.
 
-**Initial unpaced Groq run, December 23, 2026.** The Mac run completed 40 tasks with 34 passes, zero detected constraint violations, 2.95 mean tool calls and 297.7 ms mean chat time. The first turns included 10 successful model responses (7 task passes), 25 fallback turns (22 passes) and 5 intentional local clarifications (5 passes). Cost was unknown. The original report lacked HTTP diagnostics, so the fallback cause remains unconfirmed.
+The initial report lacked HTTP diagnostics, so the cause of the 25 fallbacks remains unconfirmed. Both the planner and request pacing changed between runs.
 
 Task 2 returned alternatives for a light Jain lunch in Mumbai. Simulated model outputs reproduced the miss when meal words became literal menu filters or when the model guessed a cuisine. The updated agent filters out those terms while preserving explicit preferences. Regression tests verify a Jain-friendly, mild preview without placing an order. These tests are independent of the original live run.
 
-**Official 40-intent baseline** · Local planner, separate test account per case, loopback HTTP, no paid model.
+### Local baseline on the 40 official intents
+
+On 23 December 2026 the updated code ran locally over loopback HTTP with one isolated account per case and no model API requests. The [full report](eval-results.json) includes every outcome. The Groq and production checks above were recorded before the follow-up guardrail changes.
 
 | Metric | Measured |
 | --- | ---: |
@@ -105,7 +140,7 @@ Task 2 returned alternatives for a light Jain lunch in Mumbai. Simulated model o
 | Strict task successes | 35/40 (87.5%) |
 | Detected constraint violations | 0 |
 | Mean agent tool calls per task | 3.00 |
-| Mean chat time per task | 482.9 ms |
+| Mean chat time per task | 415.6 ms |
 | Total model cost | $0.00 |
 
 Each case sends the original request through /api/chat. The grader inspects the actual cart and order history, submits “yes” only after a valid preview, and checks placed items against that preview. Calls and latency cover all chat turns including streamed output. They exclude setup and grader reads. Model cost excludes hosting. Hardware, network and planner mode affect the numbers. Hidden tests have not been run.
@@ -114,9 +149,9 @@ Each case sends the original request through /api/chat. The grader inspects the 
 
 | Missed intents | Why the requested outcome could not be completed |
 | --- | --- |
-| 5 | Ten paneer biryanis in Pune. No open local match, and the ₹400 budget precludes the requested high-value flow. A separate ₹2,401 test demonstrates two approvals. |
-| 15, 29 | No open chicken biryani kitchen in Delhi or Pune. |
-| 20, 34 | No matching dessert below ₹150 in Mumbai or Hyderabad. |
+| 5 | Ten paneer biryanis in Pune. No open local match, and the ₹400 budget precludes the requested high-value flow. Even ₹40 per portion would exhaust the profile budget. A separate ₹2,401 test demonstrates two approvals. |
+| 15, 29 | No chicken biryani in the Delhi or Pune menus, even before filtering by price or opening status. |
+| 20, 34 | No dessert kitchen in the Mumbai or Hyderabad catalogue. Raising the ₹150 limit alone would not solve this. |
 
 Genie asks before any alternative is added. These five remain misses in the strict score. The evaluation is a programmatic proxy for the published contract, and does not measure open-ended conversation quality.
 
@@ -126,6 +161,6 @@ Genie asks before any alternative is added. These five remain misses in the stri
 | --- | --- |
 | Implementation | ChatGPT/Codex generated the backend, MCP adapter, intent planner, UI, tests, launcher and documentation from the supplied brief. |
 | Assets | AI-generated food photography illustrates cuisines. The bag and Genie mark are SVG drawings. Local DM Sans, Fraunces and Lucide assets include their licenses under static/. |
-| Verification | Codex ran official-intent evaluations, the SDK test suite and Chromium UI checks. The owner ran the initial hybrid evaluation on macOS. Codex added model-response simulations, paced evaluations and diagnostics. The updated live run, public deployment, microphone hardware and competition grading remain unverified. |
+| Verification | Codex ran official-intent evaluations, the SDK test suite and Chromium UI checks. The owner ran both Groq evaluations on macOS. Codex added diagnostic reporting and regression tests, configured Railway and checked the public SDK and chat endpoints. Microphone hardware and competition grading remain unverified. |
 
-The original competition seed and README are in data/. The source repository must be public for the contest. Review organizer terms before publishing the supplied data. Never commit .env, user databases, or real session tokens.
+The original competition data and field descriptions are in [data/](data/). Never commit `.env`, user databases or session tokens.

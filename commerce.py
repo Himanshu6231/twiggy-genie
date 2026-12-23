@@ -233,6 +233,9 @@ def save(c, uid, items):
         (json.dumps(items), uid),
     )
     c.execute("DELETE FROM previews WHERE uid=?", (uid,))
+    if not items:
+        # Direct MCP clients and the New chat button can also clear the cart.
+        c.execute("UPDATE users SET context='{}' WHERE uid=?", (uid,))
 
 
 def mint(c, uid, rev, second=False):

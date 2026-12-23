@@ -287,6 +287,102 @@ class Live(unittest.TestCase):
         order = self.chat(h, "yes")["order"]
         self.assertEqual(self.chat(h, "my usual")["cart"]["items"], order["items"])
 
+    def test_later_budget_cannot_be_ignored_by_a_quantity_edit(self):
+        h = self.fresh(budget=1200)
+        before = self.chat(h, "order D0001")["cart"]
+        self.assertEqual(self.chat(h, "make it two under ₹500")["kind"], "refuse")
+        self.assertEqual(self.tool(h, "view_cart").json(), before)
+        self.assertEqual(self.chat(h, "yes")["kind"], "clarify")
+        self.assertFalse(self.c.get("/api/orders", headers=h).json())
+
+    def test_allergy_on_followup_blocks_repreview_until_removed(self):
+        h = self.fresh(budget=1500)
+        before = self.chat(h, "order D0010")["cart"]
+        self.assertIn("peanut", before["items"][0]["allergens"])
+        self.assertEqual(self.chat(h, "make it two, no peanuts")["kind"], "refuse")
+        self.assertEqual(self.tool(h, "view_cart").json(), before)
+        self.assertEqual(self.chat(h, "review cart")["kind"], "refuse")
+        self.assertEqual(self.chat(h, "yes")["kind"], "clarify")
+        self.assertEqual(self.chat(h, "remove D0010")["kind"], "empty")
+
+    def test_stale_browser_yes_does_not_approve_a_newer_preview(self):
+        h = self.fresh(budget=1200)
+        first = self.chat(h, "order D0001")["cart"]
+        self.chat(h, "make it two")
+        r = self.c.post("/api/chat", headers=h, json={
+            "message": "yes", "revision": first["revision"]
+        }).raise_for_status()
+        self.assertEqual(json.loads(r.text.splitlines()[-1])["kind"], "refuse")
+        self.assertFalse(self.c.get("/api/orders", headers=h).json())
+
+    def test_hinglish_allergy_and_choice(self):
+        h = self.fresh(budget=1000)
+        self.assertEqual(self.chat(h, "D0010 bina moongfali")["kind"], "alternative")
+        self.assertFalse(self.tool(h, "view_cart").json()["items"])
+        offer = self.chat(h, "Mujhe do dosa dikhao 700 ke andar")
+        self.assertEqual(offer["kind"], "options")
+        selected = self.chat(h, "pehla wala")["cart"]
+        self.assertEqual(selected["items"][0]["id"], offer["choices"][0]["id"])
+        self.assertEqual(selected["items"][0]["quantity"], 2)
+        self.assertLessEqual(selected["total"], 700)
+        self.assertFalse(self.c.get("/api/orders", headers=h).json())
+
+    def test_no_silent_substitution_or_duplicate_choices(self):
+        h = self.fresh(city="Delhi", diet="nonveg")
+        offer = self.chat(h, "chicken biryani for two")
+        self.assertEqual(offer["kind"], "alternative")
+        names = [d["name"].split(" (")[0] for d in offer["choices"]]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertTrue(all("Chicken" in name for name in names))
+        self.assertFalse(self.tool(h, "view_cart").json()["items"])
+        self.assertEqual(self.chat(h, "yes")["kind"], "clarify")
+        self.assertFalse(self.c.get("/api/orders", headers=h).json())
+
+    def test_restrictions_persist_when_choosing_from_a_card(self):
+        h = self.fresh(budget=800)
+        self.chat(h, "Show me lunch without peanuts under 300")
+        for did in ("D0010", "D0001"):
+            r = self.c.post("/api/chat", headers=h, json={
+                "message": "Add", "dish_id": did, "quantity": 1
+            }).raise_for_status()
+            self.assertEqual(json.loads(r.text.splitlines()[-1])["kind"], "refuse")
+            self.assertFalse(self.tool(h, "view_cart").json()["items"])
+
+    def test_restrictions_survive_clarification_and_reset_with_new_chat(self):
+        h = self.fresh()
+        self.assertEqual(self.chat(h, "I am allergic to peanuts")["kind"], "clarify")
+        self.assertEqual(self.chat(h, "order D0010")["kind"], "alternative")
+        self.assertFalse(self.tool(h, "view_cart").json()["items"])
+        self.tool(h, "add_to_cart", dish_id="", action="clear").raise_for_status()
+        self.assertEqual(self.chat(h, "order D0010")["kind"], "preview")
+
+    def test_eta_and_diet_are_checked_during_edits(self):
+        for restriction in ("in 1 minute", "vegetarian only"):
+            h = self.fresh(diet="nonveg", budget=1200)
+            cart = self.chat(h, "order D0002")["cart"]
+            edit = self.chat(h, "make it two " + restriction)
+            self.assertEqual(edit["kind"], "refuse")
+            self.assertEqual(self.tool(h, "view_cart").json(), cart)
+            self.assertEqual(self.chat(h, "yes")["kind"], "clarify")
+
+    def test_no_automatic_add_for_just_an_allergy(self):
+        h = self.fresh(budget=800)
+        cart = self.chat(h, "order D0010")["cart"]
+        self.assertEqual(self.chat(h, "no peanuts")["kind"], "refuse")
+        self.assertEqual(self.tool(h, "view_cart").json(), cart)
+        self.assertEqual(self.chat(h, "yes")["kind"], "clarify")
+        self.assertFalse(self.c.get("/api/orders", headers=h).json())
+
+    def test_browser_high_value_approval_uses_same_revision_twice(self):
+        h = self.fresh(budget=3000)
+        rev = self.chat(h, "order 7 D0001")["cart"]["revision"]
+        for kind in ("reconfirm", "ordered"):
+            result = self.c.post(
+                "/api/chat", headers=h, json={"message": "yes", "revision": rev}
+            ).raise_for_status()
+            self.assertEqual(json.loads(result.text.splitlines()[-1])["kind"], kind)
+        self.assertEqual(len(self.c.get("/api/orders", headers=h).json()), 1)
+
     def test_profile_change_revokes_preview(self):
         h = self.fresh()
         self.tool(h, "add_to_cart", dish_id="D0001")

@@ -56,6 +56,11 @@ NUMBERS = {
     "do": 2,
     "teen": 3,
     "char": 4,
+    "chaar": 4,
+    "saat": 7,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
 }
 
 
@@ -76,12 +81,23 @@ def parse(text):
         sorted(ALLERGENS | set(ALIASES) | {"nuts", "nut"}, key=len, reverse=True)
     ).replace("_", "[ _-]")
     avoid = []
-    for m in re.finditer(r"\b(" + words + r")\b", text):
-        if re.search(
-            r"(?:without|no|avoid|allergic to|bina|exclude|skip|free of)\s+(?:[\w -]+(?:,| and | or )\s*)*$",
-            text[: m.start()],
-        ) or re.match(r"[- ]?(?:free|allergy|nahi|mat)", text[m.end() :]):
+    original = text
+    last_avoid = None
+    for m in re.finditer(r"\b(" + words + r")\b", original):
+        continuation = last_avoid is not None and re.fullmatch(
+            r"\s*(?:,|/|&|and|or|aur|ya|,\s*and|,\s*or)\s*",
+            original[last_avoid:m.start()],
+        )
+        if continuation or re.search(
+            r"\b(?:without|no|avoid|allergic to|allergy to|bina|exclude|skip|free of)"
+            r"\s+(?:any\s+)?$",
+            original[: m.start()],
+        ) or re.match(
+            r"[- ]?(?:free|allerg(?:y|ies)|nahi|nahin|mat|ke bina|se allergy)\b",
+            original[m.end() :],
+        ):
             avoid.append(m[0])
+            last_avoid = m.end()
             text = text[: m.start()] + " " * len(m[0]) + text[m.end() :]
     filters = {"exclude_allergens": normalize(avoid)}
     if re.search(r"\bjain\b", text):
@@ -90,7 +106,7 @@ def parse(text):
         filters["diet"] = "eggetarian"
     elif re.search(r"(?<!non )(?<!non-)\b(veg|vegetarian|shakahari)\b", text):
         filters["diet"] = "veg"
-    if re.search(r"\b(mild|light|halka|kam teekha|not spicy|low spice)\b", text):
+    if re.search(r"\b(mild|light|halka|kam teekha|not spicy|less spicy|low spice)\b", text):
         filters["max_spice"] = 2
     elif re.search(r"\b(spicy|hot|teekha|teekhi|tikha|teekhe)\b", text):
         filters["min_spice"] = 4
@@ -104,7 +120,9 @@ def parse(text):
     price = None
     if m:
         price = int(m[2]) - int(m[1] in ("under", "below", "less than"))
-    elif m := re.search(r"(\d+)\s*(?:rupees|rs|ke andar|se kam)", text):
+    elif m := re.search(r"(\d+)\s*(?:(?:rupees|rs|rupaye)\s*)?(ke andar|se kam)", text):
+        price = int(m[1]) - int(m[2] == "se kam")
+    elif m := re.search(r"(\d+)\s*(?:rupees|rs|rupaye)\b", text):
         price = int(m[1]) - int("kam" in m[0])
     if m:
         text = text[: m.start()] + " " + text[m.end() :]
@@ -158,8 +176,8 @@ def parse(text):
     if m := re.search(r"\bd\d{4}\b", text):
         filters["query"] = m[0].upper()
     amount = re.search(
-        r"(?:^|\b(?:order|add|for|get|me|chahiye|mujhe|it|to|quantity|send|pack)\s+)(\d+|one|two|three|four|five|six|ten|ek|do|teen|char)\b(?!\s*(?:min|star|rs|rupee))",
-        text,
+        r"(?:^|\b(?:order|add|for|get|me|chahiye|mujhe|it|to|quantity|send|pack)\s+)"
+        r"(\d+|" + "|".join(NUMBERS) + r")\b(?!\s*(?:min|star|rs|rupee))", text,
     )
     return filters, price, number(amount[1]) if amount else 1
 

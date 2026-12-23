@@ -4,8 +4,8 @@ import json
 import re
 
 import commerce as shop
-from catalog import fits
-from planner import model_plan, number, parse
+from catalog import fits, project
+from planner import NUMBERS, model_plan, number, parse
 
 
 # Meal, diet and heat are structured preferences. They are not restaurant names.
@@ -43,6 +43,32 @@ def rank(d):
     return (d["rating"] - d["price"] / 850 - d["eta_minutes"] / 95, -d["price"])
 
 
+def distinct_choices(options, limit):
+    """Keep the best ranked variant of each dish in short recommendation lists."""
+    choices = {}
+    for dish in options:
+        choices.setdefault(dish["name"].split(" (")[0].casefold(), dish)
+        if len(choices) == limit:
+            break
+    return list(choices.values())
+
+
+def tighten(state, filters, price):
+    """Only narrow the active meal restrictions, including on follow-up edits."""
+    if price is not None:
+        state["cap"] = min(state.get("cap", price), price)
+    if "max_eta" in filters:
+        eta = filters["max_eta"]
+        state["max_eta"] = min(state.get("max_eta", eta), eta)
+    state["avoid"] = sorted(
+        set(state.get("avoid", [])) | set(filters["exclude_allergens"])
+    )
+    diets = ("nonveg", "eggetarian", "veg", "jain")
+    state["diet"] = max(
+        state.get("diet", "nonveg"), filters.get("diet", "nonveg"), key=diets.index
+    )
+
+
 async def respond(uid, body, invoke, emit):
     text = body.message.lower().strip(" .!?")
     p = shop.profile(uid)
@@ -73,6 +99,7 @@ async def respond(uid, body, invoke, emit):
         return finish("refuse", reason)
 
     ticket = state.pop("ticket", None)
+    preview_revision = state.pop("preview_revision", None)
     if not body.dish_id and text in (
         "yes",
         "yes please",
@@ -90,11 +117,14 @@ async def respond(uid, body, invoke, emit):
             return ask(
                 "I need a fresh preview first. Would you like to review the cart?"
             )
+        if body.revision is not None and body.revision != preview_revision:
+            return refuse("Your preview changed in another tab. Please review the cart again.")
         result = await call("place_order", confirmation_id=ticket)
         if "error" in result:
             return refuse(result["error"])
         if result["status"] == "RECONFIRM_REQUIRED":
             state["ticket"] = result["confirmation_id"]
+            state["preview_revision"] = preview_revision
             return finish(
                 "reconfirm",
                 result["message"] + " Reply yes to proceed.",
@@ -137,11 +167,22 @@ async def respond(uid, body, invoke, emit):
     previous_choices = state.pop("choices", [])
     portions = state.pop("portions", 1)
     select = re.fullmatch(
-        r"(?:(?:add|order|choose|pick|get me) )?(?:the )?(first|second|third|1|2|3)(?: one| option)?",
+        r"(?:(?:add|order|choose|pick|get me) )?(?:the )?"
+        r"(first|second|third|pehla|dusra|doosra|teesra|1|2|3)(?: one| option| wala| wali)?",
         text,
     )
-    if not items and not body.dish_id and not select:
-        state.clear()
+    def conflict(lines):
+        for dish in lines:
+            if set(dish["allergens"]).intersection(state.get("avoid", [])):
+                return f"{dish['name']} conflicts with your allergen exclusions."
+            if not fits(dish, state.get("diet", p.diet)):
+                return f"{dish['name']} conflicts with the requested diet."
+            if "max_eta" in state and dish["eta_minutes"] > state["max_eta"]:
+                return f"{dish['name']} takes longer than {state['max_eta']} minutes."
+        return None
+
+    def limit():
+        return min(p.budget, state.get("cap", p.budget))
 
     async def review(current):
         if "error" in current:
@@ -149,10 +190,15 @@ async def respond(uid, body, invoke, emit):
         if not current["items"]:
             state.clear()
             return finish("empty", "Your cart is empty.", cart=current)
+        if issue := conflict(current["items"]):
+            return refuse(issue + " Please remove or replace it before checkout.")
+        if current["total"] > limit():
+            return refuse(f"Your cart exceeds ₹{limit()}. Please reduce the total.")
         preview = await call("preview_order", expected_revision=current["revision"])
         if "error" in preview:
             return refuse(preview["error"])
         state["ticket"] = preview["confirmation_id"]
+        state["preview_revision"] = preview["revision"]
         extra = (
             " This total needs a second confirmation."
             if preview["requires_second_confirmation"]
@@ -172,14 +218,13 @@ async def respond(uid, body, invoke, emit):
         )
         if action in ("add", "swap", "set") and did in shop.dishes:
             dish = shop.dishes[did]
-            if base + qty * dish["price"] > state.get("cap", p.budget):
+            if base + qty * dish["price"] > limit():
                 return refuse(
-                    f"That would exceed your ₹{state.get('cap', p.budget)} limit. Try a smaller quantity or a lower-priced dish."
+                    f"That would exceed your ₹{limit()} limit. Try a smaller quantity or a lower-priced dish."
                 )
-            if set(dish["allergens"]) & set(state.get("avoid", [])) or not fits(
-                dish, state.get("diet", p.diet)
-            ):
-                return refuse("That conflicts with your food preferences.")
+            remaining = [d for d in items if d["id"] != replace]
+            if issue := conflict(remaining + [project(p, dish)]):
+                return refuse(issue + " Your cart has not changed.")
         result = await call(
             "add_to_cart",
             dish_id=did,
@@ -192,8 +237,11 @@ async def respond(uid, body, invoke, emit):
 
     if body.dish_id:
         return await change(body.dish_id, body.quantity)
-    if select and previous_choices:
-        index = {"first": 1, "second": 2, "third": 3}.get(
+    if select:
+        if not previous_choices:
+            return ask("Which dish would you like me to find?")
+        index = {"first": 1, "second": 2, "third": 3, "pehla": 1,
+                 "dusra": 2, "doosra": 2, "teesra": 3}.get(
             select[1], number(select[1])
         ) - 1
         if index >= len(previous_choices):
@@ -212,6 +260,30 @@ async def respond(uid, body, invoke, emit):
         return await review(cart)
     if text in ("clear", "clear cart", "empty cart", "reset"):
         return await change("", action="clear")
+    if re.search(
+        r"\b(vegan|sesame|mustard|celery|lupin|sulphite|shellfish-free kitchen)\b", text
+    ):
+        return refuse(
+            "The catalogue can’t verify that restriction, so I haven’t added anything."
+        )
+    explicit, ceiling, requested_quantity = parse(text)
+    tighten(state, explicit, ceiling)
+    # A standalone correction narrows this meal without adding a random dish.
+    if (
+        (explicit["exclude_allergens"] or ceiling is not None or "diet" in explicit)
+        and not {"query", "cuisine", "restaurant_id", "min_spice", "max_spice"} & explicit.keys()
+        and not re.search(
+            r"\b(order|show|find|get|add|make|set|remove|delete|swap|replace|usual|"
+            r"reorder|repeat|same|suggest|recommend|isko|mujhe|chahiye|dikhao|food|"
+            r"meal|breakfast|lunch|dinner|snack|something|anything|kuch|khana)\b",
+            text,
+        )
+    ):
+        if issue := conflict(items):
+            return refuse(issue + " Please remove or replace it before checkout.")
+        if cart["total"] > limit():
+            return refuse(f"Your cart exceeds ₹{limit()}. Please reduce the total.")
+        return ask("I’ll apply that to this meal. Which dish would you like?")
     if re.search(r"\b(usual|same as last time|reorder|repeat my order)\b", text):
         prev = next((o for o in shop.history(uid) if o["status"] != "CANCELLED"), None)
         if not prev:
@@ -232,11 +304,12 @@ async def respond(uid, body, invoke, emit):
         elif len(items) == 1:
             target = items[0]
     adjust = re.search(
-        r"^(?:make (?:it|that|this|them|the .+?)|set .+? to|quantity|isko)\s+(\d+|one|two|three|four|five|ten|ek|do|teen)\b",
+        r"^(?:make (?:it|that|this|them|the .+?)|set .+? to|quantity|isko)\s+"
+        r"(\d+|" + "|".join(NUMBERS) + r")\b",
         text,
     )
-    swap = bool(
-        re.search(r"\b(swap|replace|less spicy|milder|kam teekha|instead)\b", text)
+    swap = bool(re.search(r"\b(swap|replace|instead)\b", text)) or (
+        bool(items) and bool(re.search(r"\b(less spicy|milder|kam teekha)\b", text))
     )
     if adjust or swap or text.startswith(("remove", "delete")):
         if not target:
@@ -252,17 +325,13 @@ async def respond(uid, body, invoke, emit):
         return ask(
             f"I couldn’t find that dish in the {p.city} catalogue. Which other dish should I try?"
         )
-    if re.search(
-        r"\b(vegan|sesame|mustard|celery|lupin|sulphite|shellfish-free kitchen)\b", text
-    ):
-        return refuse(
-            "The catalogue can’t verify that restriction, so I haven’t added anything."
-        )
     request = re.split(r"\s(?:for|with|to)\s", text)[-1] if swap else text
-    filters, price, qty = parse(request)
+    filters, price, qty = (
+        parse(request) if swap else (explicit, ceiling, requested_quantity)
+    )
     # Do not silently drop half of a multi-dish request.
     parts = re.split(r"\s+(?:and|or|aur|ya|plus)\s+", request)
-    if sum(bool(parse(segment)[0].get("query")) for segment in parts) > 1:
+    if len(parts) > 1 and sum(bool(parse(s)[0].get("query")) for s in parts) > 1:
         return ask("I can build this one dish at a time. Which should I add first?")
     plan = grounded_plan(request, await model_plan(request, metrics), metrics)
     if price is None:
@@ -279,16 +348,9 @@ async def respond(uid, body, invoke, emit):
         | set(state.get("avoid", []))
     )
     filters = {**plan, **filters, "exclude_allergens": sorted(avoid)}
-    if "diet" in state:
-        if (
-            "diet" not in filters
-            or state["diet"] == "jain"
-            or (state["diet"] == "veg" and filters["diet"] != "jain")
-        ):
-            filters["diet"] = state["diet"]
-    if "diet" in filters:
-        state["diet"] = filters["diet"]
-    state["avoid"] = sorted(avoid)
+    tighten(state, filters, price)
+    if state["diet"] != "nonveg":
+        filters["diet"] = state["diet"]
     if re.search(r"\b(prawn|shrimp|crab)\b", text) and "shellfish" in (
         set(p.allergens) | avoid
     ):
@@ -310,9 +372,7 @@ async def respond(uid, body, invoke, emit):
         return refuse(
             "I can’t verify the sauces for this Chinese meal against your soy restriction. Would you like a different cuisine?"
         )
-    cap = min(state.get("cap", p.budget), price if price is not None else p.budget)
-    state["cap"] = cap
-    room = cap - cart["total"]
+    room = limit() - cart["total"]
     if swap:
         qty = target["quantity"]
         room += target["subtotal"]
@@ -393,7 +453,7 @@ async def respond(uid, body, invoke, emit):
                 return finish(
                     "alternative",
                     msg + " Would one of these alternatives work instead?",
-                    choices=substitutes[:2],
+                    choices=distinct_choices(substitutes, 2),
                     quantity=qty,
                 )
         return ask(msg + " Would you like to change the dish or quantity?")
@@ -420,7 +480,7 @@ async def respond(uid, body, invoke, emit):
         return finish(
             "options",
             "These fit your preferences. Which one would you like?",
-            choices=options[:3],
+            choices=distinct_choices(options, 3),
             quantity=qty,
         )
     best = options[0]

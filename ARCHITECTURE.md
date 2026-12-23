@@ -2,18 +2,29 @@
 
 ```mermaid
 flowchart TD
-    Web["Browser"] --> Chat["Streaming chat and REST"]
-    Chat --> Agent["Genie state machine"]
-    Agent --> Client["Python MCP client"]
-    Agent -. optional preference extraction .-> Model["LLM"]
-    Client --> MCP["Authenticated /mcp"]
-    External["Other assistants"] --> MCP
-    MCP --> Rules["Commerce rules"]
-    Rules --> DB[("SQLite")]
-    Rules --> Seed["Immutable local catalogue"]
-    DB --> Status["Status simulator and SSE"]
-    Status --> Web
+    Web["Browser"] --> Chat
+    External["External MCP client"] --> MCP
+    subgraph Service["Railway · Docker · one Uvicorn worker"]
+        Chat["FastAPI · streaming chat"] --> Agent["Genie"]
+        Agent --> Client["Python MCP client"]
+        REST["REST tool adapter"] --> Client
+        Client --> MCP["Streamable HTTP /mcp"]
+        MCP --> Rules["Commerce checks"]
+        Rules --> Seed["JSON catalogue"]
+        Status["Status simulator and SSE"] --> Web
+    end
+    Agent -. preferences only .-> Model["Groq · GPT-OSS 120B"]
+    Rules --> DB[("SQLite · /data/twiggy.db")]
+    DB --> Status
 ```
+
+## Production deployment
+
+Railway builds the [Dockerfile](Dockerfile) from the GitHub `main` branch. HTTPS requests reach one container on port 8000. FastAPI serves the UI and API from the same origin. The service uses `/health` for readiness and `PUBLIC_ORIGIN` to allow its public MCP host. The bundled catalogue is read-only. Accounts, sessions, cart revisions, pending approvals and order snapshots live on a 500 MB volume mounted at `/data`.
+
+The startup command gives the application user ownership of the mounted directory, drops elevated privileges and runs Uvicorn as `twiggy`. The volume survives container replacement. It is separate from a developer’s local database and is not a backup.
+
+Groq receives the current meal request and a typed preference schema. It can extract filters but cannot place an order. Deterministic rules handle explicit approvals and edits. When model access fails, the local parser takes over and records a diagnostic in the final streamed event.
 
 ## One tool surface
 
@@ -50,9 +61,9 @@ flowchart TD
 
 An LLM cannot authorize checkout. A model may supply search preferences. The chat state machine accepts only a separate approval turn. For external assistants the server validates the per-user ID and approval stages. It cannot independently observe what a human said inside another application, so those clients must display the preview and wait for consent.
 
-Cart edits and profile saves invalidate the ticket. Re-previewing replaces it. Placement rechecks the snapshot and consumes the approval in the same transaction as the order insert and cart reset. Simultaneous attempts therefore create at most one order. If the browser loses a response, inspect Orders before trying again.
+Genie stores the preview revision alongside its pending confirmation ID. If a browser sends an older revision with “yes”, Genie refuses before calling the order tool. A second high-value prompt retains the same revision. Cart edits and profile saves invalidate the ticket. Re-previewing replaces it. Placement rechecks the snapshot and consumes the approval in the same transaction as the order insert and cart reset. Simultaneous attempts therefore create at most one order. If the browser loses a response, inspect Orders before trying again.
 
-The profile budget is a hard ceiling. A typed request can tighten it. The server computes totals from original prices and accepts no caller-provided prices. The simulation charges no taxes or delivery fees. Only one kitchen can serve a cart. A single-line swap may move to another one. Failed mutations roll back intact.
+The profile budget is a hard ceiling. A typed request can tighten it. Genie carries stricter diet, allergen, budget and ETA limits through the conversation, validates edits against the remaining cart and checks the full cart before showing another preview. A new chat resets these temporary restrictions. For independent MCP clients, the profile defines the enforced limits and the external assistant must preserve any extra request filters. The server computes totals from original prices and accepts no caller-provided prices. The simulation charges no taxes or delivery fees. Only one kitchen can serve a cart. A single-line swap may move to another one. Failed mutations roll back intact.
 
 Only whitelisted restaurant fields enter memory. Free-form descriptions are discarded before serialization and are never placed into a model prompt. The chat provider sees the request text and a constrained preference schema. Restaurant names and user-facing text are escaped in the browser. Dataset allergens are labels, with aliases normalized on input. Jain requires both vegetarian and Jain-friendly flags. Eggetarians may have veg and egg. The app cannot verify undeclared ingredients or cross-contact.
 
