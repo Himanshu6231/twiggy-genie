@@ -38,6 +38,15 @@ Guest mode provisions a new isolated test account on the first visit in each fre
 4. Try “Mujhe kuch teekha chahiye 300 ke andar, bina peanuts”. For voice, enable the microphone in a compatible browser on localhost or HTTPS. Review the transcript and send it. Toggle the speaker to hear replies. Browser support and voice processing vary.
 5. Start a new chat and try “Mujhe do dosa dikhao 700 ke andar” with a ₹700 budget, then “pehla wala”. Check both portions in the preview. In English, try “show me spicy dishes under 300”, then “the first one”. “My usual” recalls the latest non-cancelled single-dish order and revalidates it.
 
+### Try a group order in two browsers
+
+1. In a fresh Bengaluru guest session, type **Order D0010**. This is ₹228 lemon rice with a listed peanut allergen. Use simulated profiles only.
+2. Select **Start a group order** in the cart and copy the link. Share privately. Anyone with it can add dishes from that kitchen for up to 15 minutes.
+3. Open the link in a separate incognito session. Check **Edit preferences** before adding. Choose **Rava Upma (Regular)** at ₹228. The guest keeps a separate cart.
+4. Return to the host window. The cart refreshes within a few seconds. Check the ₹456 total, then select **Review cart**. This closes the invitation. Select **No thanks** to finish without an order.
+
+Each contribution must fit the host’s remaining budget and both profiles’ diet and allergen settings. The guest budget applies per addition. Filters apply to the new dish only. Guests cannot see the full cart, so the host should check the final list with everyone before sharing food. A guest can add one portion per tap. Only the host can remove dishes, preview or approve the order. Totals above ₹2,000 require two approvals. If someone else adds first, refresh the menu and choose again.
+
 ## Connect an external MCP client
 
 Request a fresh seven-day token. Each request creates a separate account. For a local test, change `BASE` to `http://127.0.0.1:8000`. Use the same host for the token and MCP session.
@@ -73,7 +82,7 @@ MCP tool errors use the protocol's isError result. Missing bearer authentication
 
 Railway serves the UI, FastAPI endpoints and MCP from one Docker service. See [deployment settings](LAUNCH.md#railway-deployment) for storage and runtime configuration.
 
-On 23 December 2026, the public deployment of [`e321ddd`](https://github.com/Himanshu6231/twiggy-genie/commit/e321ddd30d9768ff514bb148ca667816c4c8d6b6) returned 120 restaurants and 3,000 dishes. A Python MCP SDK client obtained a fresh token, listed all eight tools and previewed Mysore Masala Dosa for ₹272 with an 18-minute ETA. A separate Groq chat request returned `hybrid`, `tool_ok` and four tool calls. In a fresh browser session, the **Spicy under ₹300** shortcut showed a ₹114 Pav Bhaji preview. **No thanks** left the cart editable. None of these checks placed an order. The health endpoint reports configuration only. Check the final chat event for the actual planner used.
+On 23 December 2026, the public deployment of [`60f5d4f`](https://github.com/Himanshu6231/twiggy-genie/commit/60f5d4f72b1473c6a7c40b298206bb9e01620cc8) returned 120 restaurants and 3,000 dishes. A Python MCP SDK client listed all eight tools and previewed Mysore Masala Dosa for ₹272 with an 18-minute ETA. Separate chat checks covered an allergy follow-up, a ₹500 budget and selecting two dosas in Hinglish. The Hinglish request succeeded with a JSON retry. No public order was placed. The group link demonstration was tested separately with two isolated local Chromium sessions. The health endpoint reports configured planner mode. Check each chat’s diagnostic for the actual execution path.
 
 ## Feature status
 
@@ -83,8 +92,8 @@ On 23 December 2026, the public deployment of [`e321ddd`](https://github.com/Him
 | MCP | Official Python SDK, typed inputs and outputs, user-scoped Streamable HTTP on /mcp |
 | Genie | Local intent extraction, optional tool-calling LLM, constrained ranking, turn memory, explicit checkout, incremental text and actual MCP tool events |
 | Safety | Diet and allergen checks against dataset tags, budget ceiling, no free-form restaurant descriptions, preview expiry and duplicate protection |
-| Extras | Live order SSE, previous order recall, time-of-day suggestions, basic Romanised Hinglish and browser speech controls |
-| Limits | One conversation per user, one dish request at a time, no shared carts or weather integration. No verified kitchen cross-contact information. Multi-item reorders ask which dish to start with. |
+| Extras | Add-only group invitations, live order SSE, previous order recall, time-of-day suggestions, basic Romanised Hinglish and browser speech controls |
+| Limits | One conversation per user, one dish request at a time, no split payments or weather integration. No verified kitchen cross-contact information. Multi-item reorders ask which dish to start with. |
 
 ### What happens when a request changes
 
@@ -103,7 +112,7 @@ From this folder, with the local server running, open a second terminal.
 .venv/bin/python evaluate.py --base http://127.0.0.1:8000 --out my-run.json
 ```
 
-All 24 tests passed on Python 3.12. Integration tests use isolated temporary databases. The suite covers a networked MCP SDK client, diet and budget rejection, session revocation, eight injected descriptions, cross-user isolation, concurrent checkout, lifecycle, high-value consent, edits, choice recall and Hinglish.
+All 32 tests passed on Python 3.12. Integration tests use isolated temporary databases. The suite covers a networked MCP SDK client, diet and budget rejection, session revocation, eight injected descriptions, cross-user isolation, concurrent checkout, lifecycle, high-value consent, edits, choice recall and Hinglish. Eight group tests cover guest permissions, combined restrictions, concurrent additions, link expiry, revocation and host consent.
 
 ### Measured runs on macOS
 
@@ -132,7 +141,7 @@ Task 2 returned alternatives for a light Jain lunch in Mumbai. Simulated model o
 
 ### Local baseline on the 40 official intents
 
-On 23 December 2026 the updated code ran locally over loopback HTTP with one isolated account per case and no model API requests. The [full report](eval-results.json) includes every outcome. The Groq and production checks above were recorded before the follow-up guardrail changes.
+On 23 December 2026 the guardrail update ran locally over loopback HTTP with one isolated account per case and no model API requests. The [full report](eval-results.json) includes every outcome. The two Groq evaluations predate that update. The public smoke check above covers the guardrail update. The stored baseline predates group ordering.
 
 | Metric | Measured |
 | --- | ---: |
@@ -161,6 +170,7 @@ Genie asks before any alternative is added. These five remain misses in the stri
 | --- | --- |
 | Implementation | ChatGPT/Codex generated the backend, MCP adapter, intent planner, UI, tests, launcher and documentation from the supplied brief. |
 | Assets | AI-generated food photography illustrates cuisines. The bag and Genie mark are SVG drawings. Local DM Sans, Fraunces and Lucide assets include their licenses under static/. |
+| Group orders | Codex implemented the link flow, reviewed guest permissions, wrote eight integration tests and checked a desktop host and mobile guest in Chromium. |
 | Verification | Codex ran official-intent evaluations, the SDK test suite and Chromium UI checks. The owner ran both Groq evaluations on macOS. Codex added diagnostic reporting and regression tests, configured Railway and checked the public SDK and chat endpoints. Microphone hardware and competition grading remain unverified. |
 
 The original competition data and field descriptions are in [data/](data/). Never commit `.env`, user databases or session tokens.

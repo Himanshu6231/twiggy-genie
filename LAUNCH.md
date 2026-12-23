@@ -49,9 +49,11 @@ In a fresh browser session, try the spicy shortcut and choose **No thanks**. The
 
 Before submitting, verify that the repository and app are public, the Git history contains no secrets, and hosting covers the required period through 31 January 2027. Check usage and renewal dates in Railway. The submission deadline is 27 December 2026 at 11:59 PM IST. The form locks both URLs on submission.
 
+After deployment, run the [two-browser group demo](README.md#try-a-group-order-in-two-browsers). Check that the guest can add, the host sees ₹456 and the old link stops working after review. Decline the preview. If the page lacks the group button, check the active Railway deployment commit against GitHub main.
+
 ## Three-line submission draft
 
-Twiggy Genie finds meals across six cities, checks diet, allergens, budget and delivery time, and shows the cart before asking for approval.<br>
+Twiggy Genie supports voice, Hinglish and shared group orders across six cities. It checks diet, allergens and budget, then asks the host to approve the cart.<br>
 I used FastAPI, SQLite and Groq with eight MCP tools shared by the chat app and external assistants. The paced evaluation passed 35 of 40 tasks with zero detected constraint violations.<br>
 Next I would expand menu coverage and test more Hinglish conversations.
 

@@ -865,3 +865,29 @@ dialog .link {
 #cart {
   scroll-margin-top: 15px;
 }
+
+.groupLink, .sharing button {
+  font-size: 14px;
+  font-weight: 650;
+  color: #b83a0c;
+}
+.groupLink { margin-top: 10px; }
+.sharing {
+  margin: 14px 0 4px;
+  padding: 13px 15px;
+  background: var(--pale);
+  border-radius: 14px;
+  font-size: 14px;
+}
+.sharing p { margin: 5px 0 10px; font-size: 13px; }
+.sharing .row, .groupActions {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.groupActions { margin-top: 16px; }
+.groupActions button { flex: 1 0 auto; }
+.groupMenu small { display: block; margin-top: 4px; }
+.groupMenu button { padding: 10px 12px; }
+#groupURL { font-size: 14px; }

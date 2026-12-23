@@ -393,6 +393,126 @@ class Live(unittest.TestCase):
         )
         self.assertFalse(self.tool(h, "view_cart").json()["items"])
 
+    def group(self, h, endpoint, **data):
+        return self.c.post("/api/group/" + endpoint, headers=h, json=data)
+
+    def invite(self, host):
+        rev = self.tool(host, "view_cart").raise_for_status().json()["revision"]
+        link = self.group(host, "open", revision=rev).raise_for_status().json()
+        return {"invite": link["invite"], "revision": rev}
+
+    def test_group_requires_auth_and_current_nonempty_cart(self):
+        h = self.fresh()
+        self.assertEqual(self.group({}, "open", revision=0).status_code, 401)
+        self.assertEqual(self.group(h, "open", revision=0).status_code, 400)
+        self.tool(h, "add_to_cart", dish_id="D0001").raise_for_status()
+        self.assertEqual(self.group(h, "open", revision=0).status_code, 400)
+        link = self.invite(h)
+        self.assertEqual(self.group(h, "add", **link, dish_id="D0005").status_code, 400)
+        self.assertEqual(self.group({}, "menu", invite=link["invite"]).status_code, 401)
+        fake = {"Authorization": "Bearer " + link["invite"]}
+        self.assertEqual(self.tool(fake, "view_cart").status_code, 401)
+
+    def test_group_restricts_menu_and_write_by_both_profiles(self):
+        host = self.fresh(budget=1800, allergens=["peanut"], address="Private flat")
+        guest = self.fresh(diet="nonveg", allergens=["tree_nut"])
+        self.tool(host, "add_to_cart", dish_id="D0001").raise_for_status()
+        link = self.invite(host)
+        menu = self.group(guest, "menu", invite=link["invite"]).raise_for_status()
+        self.assertEqual(set(menu.json()), {"restaurant", "city", "revision", "expires_at", "dishes"})
+        self.assertNotIn("Private flat", menu.text)
+        ids = {d["id"] for d in menu.json()["dishes"]}
+        for key in ("D0002", "D0003", "D0010", "D0151"):
+            self.assertNotIn(key, ids)
+            self.assertEqual(self.group(guest, "add", **link, dish_id=key).status_code, 400)
+        self.assertIn("D0005", ids)
+        self.group(guest, "add", **link, dish_id="D0005").raise_for_status()
+        self.assertEqual(self.tool(host, "view_cart").json()["total"], 629)
+        self.assertFalse(self.tool(guest, "view_cart").json()["items"])
+        self.assertEqual(self.tool(guest, "preview_order").status_code, 400)
+
+    def test_group_guest_diet_and_budget_rechecked_on_add(self):
+        host, guest = self.fresh(diet="nonveg", budget=1800), self.fresh(budget=300)
+        self.tool(host, "add_to_cart", dish_id="D0001").raise_for_status()
+        link = self.invite(host)
+        for key, qty in (("D0002", 1), ("D0001", 1), ("D0005", 2)):
+            r = self.group(guest, "add", **link, dish_id=key, quantity=qty)
+            self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.group(guest, "add", **link, dish_id="D0005", quantity=0).status_code, 422)
+        self.group(guest, "add", **link, dish_id="D0005").raise_for_status()
+
+    def test_group_respects_conversation_limits(self):
+        host, guest = self.fresh(budget=1500), self.fresh(budget=1500)
+        result = self.chat(host, "Order D0001 without peanuts under 600 rupees")
+        self.assertEqual(result["kind"], "preview")
+        link = self.invite(host)
+        for key, qty in (("D0010", 1), ("D0005", 1), ("D0009", 2)):
+            r = self.group(guest, "add", **link, dish_id=key, quantity=qty)
+            self.assertEqual(r.status_code, 400)
+        self.group(guest, "add", **link, dish_id="D0009").raise_for_status()
+        self.assertEqual(self.tool(host, "view_cart").json()["total"], 571)
+
+    def test_group_concurrent_contributions_need_new_revision(self):
+        host = self.fresh(budget=1200)
+        self.tool(host, "add_to_cart", dish_id="D0001").raise_for_status()
+        link = self.invite(host)
+        guests = [self.fresh(), self.fresh()]
+
+        def add(h):
+            return self.group(h, "add", **link, dish_id="D0005").status_code
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sorted(pool.map(add, guests)), [200, 400])
+        cart = self.tool(host, "view_cart").json()
+        self.assertEqual(cart["total"], 629)
+        self.assertEqual(cart["revision"], link["revision"] + 1)
+
+    def test_group_rotation_expiry_close_and_reset(self):
+        host, guest = self.fresh(), self.fresh()
+        self.tool(host, "add_to_cart", dish_id="D0010").raise_for_status()
+        for action in ("rotate", "expire", "close", "profile", "clear"):
+            link = self.invite(host)
+            if action == "rotate":
+                self.invite(host)
+            elif action == "expire":
+                with sqlite3.connect(self.db) as c:
+                    c.execute("UPDATE group_links SET expires=0")
+            elif action == "close":
+                self.group(host, "close").raise_for_status()
+            elif action == "profile":
+                self.c.put("/api/profile", headers=host, json={"diet": "veg"}).raise_for_status()
+                self.tool(host, "add_to_cart", dish_id="D0010").raise_for_status()
+            else:
+                self.tool(host, "add_to_cart", dish_id="", action="clear").raise_for_status()
+            self.assertEqual(self.group(guest, "menu", invite=link["invite"]).status_code, 400)
+            self.assertEqual(self.group(guest, "add", **link, dish_id="D0009").status_code, 400)
+
+    def test_group_guest_cannot_exceed_host_budget_or_add_after_logout(self):
+        host, guest = self.fresh(budget=500), self.fresh(budget=1500)
+        self.tool(host, "add_to_cart", dish_id="D0010").raise_for_status()
+        link = self.invite(host)
+        self.assertEqual(self.group(guest, "add", **link, dish_id="D0009", quantity=2).status_code, 400)
+        self.assertEqual(self.tool(host, "view_cart").json()["total"], 228)
+        self.c.post("/api/logout", headers=host).raise_for_status()
+        self.assertEqual(self.group(guest, "add", **link, dish_id="D0009").status_code, 400)
+
+    def test_group_preview_freezes_link_and_requires_host_consent(self):
+        host, guest = self.fresh(budget=3000), self.fresh(budget=2000)
+        self.tool(host, "add_to_cart", dish_id="D0001", quantity=2).raise_for_status()
+        ticket = self.tool(host, "preview_order").json()["confirmation_id"]
+        link = self.invite(host)
+        self.assertEqual(self.tool(host, "place_order", confirmation_id=ticket).status_code, 400)
+        self.group(guest, "add", **link, dish_id="D0001", quantity=5).raise_for_status()
+        preview = self.chat(host, "Review cart")
+        self.assertEqual(preview["cart"]["total"], 2401)
+        link["revision"] = preview["cart"]["revision"]
+        self.assertEqual(self.group(guest, "add", **link, dish_id="D0005").status_code, 400)
+        self.assertEqual(self.chat(guest, "yes")["kind"], "clarify")
+        self.assertEqual(self.chat(host, "yes")["kind"], "reconfirm")
+        self.assertFalse(self.c.get("/api/orders", headers=host).json())
+        self.assertEqual(self.chat(host, "yes")["kind"], "ordered")
+        self.assertFalse(self.c.get("/api/orders", headers=guest).json())
+
 
 if __name__ == "__main__":
     unittest.main()

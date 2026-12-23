@@ -38,6 +38,9 @@ def setup():
             cart TEXT DEFAULT '{}', revision INTEGER DEFAULT 0, context TEXT DEFAULT '{}');
         CREATE TABLE IF NOT EXISTS sessions(
             digest TEXT PRIMARY KEY,uid TEXT REFERENCES users, expires REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS group_links(
+            uid TEXT PRIMARY KEY REFERENCES users, digest TEXT UNIQUE NOT NULL,
+            restaurant TEXT NOT NULL, expires REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS previews(
             uid TEXT PRIMARY KEY REFERENCES users, digest TEXT NOT NULL, revision INTEGER,
             expires REAL, second INTEGER DEFAULT 0);
@@ -116,6 +119,7 @@ def update(uid, p):
             (p.model_dump_json(), uid),
         )
         c.execute("DELETE FROM previews WHERE uid=?", (uid,))
+        c.execute("DELETE FROM group_links WHERE uid=?", (uid,))
         return p
 
 
@@ -233,6 +237,8 @@ def save(c, uid, items):
         (json.dumps(items), uid),
     )
     c.execute("DELETE FROM previews WHERE uid=?", (uid,))
+    kitchen = dishes[next(iter(items))]["restaurant_id"] if items else ""
+    c.execute("DELETE FROM group_links WHERE uid=? AND restaurant<>?", (uid, kitchen))
     if not items:
         # Direct MCP clients and the New chat button can also clear the cart.
         c.execute("UPDATE users SET context='{}' WHERE uid=?", (uid,))
@@ -255,6 +261,8 @@ def preview(uid, expected_revision=None):
             raise ValueError("Your cart is empty")
         if expected_revision is not None and expected_revision != cart["revision"]:
             raise ValueError("Your cart changed. Review it again.")
+        # Close invitations in the same transaction that freezes the cart.
+        c.execute("DELETE FROM group_links WHERE uid=?", (uid,))
         token, exp = mint(c, uid, cart["revision"])
         return dict(
             cart,

@@ -10,6 +10,8 @@ flowchart TD
         REST["REST tool adapter"] --> Client
         Client --> MCP["Streamable HTTP /mcp"]
         MCP --> Rules["Commerce checks"]
+        Web --> Group["Guest invitation API"]
+        Group --> Rules
         Rules --> Seed["JSON catalogue"]
         Status["Status simulator and SSE"] --> Web
     end
@@ -28,7 +30,7 @@ Groq receives the current meal request and a typed preference schema. It can ext
 
 ## One tool surface
 
-The external client reaches the official SDK's stateless Streamable HTTP server over the network. The agent uses the same protocol, bearer token and handlers with an HTTPX ASGI transport in the same process. This avoids a second public network hop. The REST adapter at POST /api/tools/{name} also uses this client. The agent reads profile, conversation state and previous orders locally. All current cart mutations and checkout decisions go through MCP.
+The external client reaches the official SDK's stateless Streamable HTTP server over the network. The agent uses the same protocol, bearer token and handlers with an HTTPX ASGI transport in the same process. This avoids a second public network hop. The REST adapter at POST /api/tools/{name} also uses this client. The agent reads profile, conversation state and previous orders locally. Genie edits the cart and checks out through MCP. Guest contributions use a separate add-only REST handler that calls the same commerce validation and transaction code.
 
 POST /api/signup, /api/login and /api/eval/token issue opaque random tokens. POST /api/logout revokes one session. GET and PUT /api/profile read and replace the profile. GET /api/orders returns the latest 15 orders for the bearer. GET /api/orders/{id}/events emits status changes as SSE. POST /api/chat yields newline-delimited tool, delta and done events. The browser never receives a chat confirmation ID. Direct MCP clients receive one because they conduct their own consent dialogue.
 
@@ -39,10 +41,21 @@ POST /api/signup, /api/login and /api/eval/token issue opaque random tokens. POS
 | Restaurant, dish | Indexed once from JSON using the original IDs. Each dish has one parent restaurant. CSV is included for inspection. |
 | users | uid, optional normalized unique email, scrypt password verifier, profile JSON, one cart map from dish ID to quantity, revision and Genie context JSON |
 | sessions | SHA-256 digest of random bearer, user foreign key, seven-day expiry |
+| group_links | One row per host, unique invitation digest, kitchen ID and expiry. Startup creates the table on existing volumes. |
 | previews | One row per user with token digest, revision, expiry and approval stage. Genie keeps its pending opaque ID in the server-side user context until the next turn. |
 | orders | Random order ID, owner, immutable snapshot, creation time and cancellation flag. Indexed by user and creation time. |
 
 Every edit uses a SQLite immediate transaction. No request may supply a user ID to a commerce tool. The server derives the owner from the bearer. The signup password verifier uses the unique random account ID as salt. The UI retains the bearer in session storage. Treat the database and browser session as sensitive.
+
+## Group invitations
+
+After the first item selects a kitchen, the host sends the current revision to POST `/api/group/open`. Opening a link removes any previous preview and replaces any older link. The browser keeps a 256-bit random invitation in tab storage and shares it in a URL fragment. It travels in the guest request body, outside the page request URL. Anyone with the link can join through a separate guest session. Never share the host bearer.
+
+POST `/api/group/menu` returns the kitchen, city, revision, expiry and compatible dishes. It omits the host’s address, personal cart lines and approval data. The server applies the host’s location, profile and active chat constraints on diet, allergens, ETA and budget. Each proposed addition must also meet the guest’s profile diet, allergens and per-addition budget. This cannot guarantee suitability of other people’s dishes.
+
+POST `/api/group/add` checks the invitation, revision, menu and quantity (1–5) inside one SQLite write transaction. It revalidates the resulting cart and advances its revision. A second concurrent writer with the same revision must request a fresh menu. Visible host tabs poll GET `/api/group/status` every four seconds during sharing. The host can revoke via POST `/api/group/close`. Expiry after 15 minutes, logout, a profile change, clearing the cart or switching kitchens also ends access.
+
+Previewing the cart revokes the invitation in the transaction that creates the confirmation ID. A simultaneous guest addition either arrives first and changes the revision, or arrives after closure and fails. Only the host can approve. The eight MCP schemas stay unchanged.
 
 ## Confirmation and safety
 

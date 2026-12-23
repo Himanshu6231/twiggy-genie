@@ -21,6 +21,7 @@ from pydantic import Field
 
 import catalog as cat
 import commerce as shop
+import group_order
 
 origin = (os.getenv("PUBLIC_ORIGIN") or os.getenv("RENDER_EXTERNAL_URL") or "").rstrip(
     "/"
@@ -137,6 +138,7 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Twiggy Commerce", lifespan=lifespan, redirect_slashes=False)
+app.include_router(group_order.router)
 static = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=static), name="static")
 
@@ -225,6 +227,7 @@ def login(body: Credentials):
 @app.post("/api/logout")
 def logout(req: Request):
     with shop.db() as c:
+        c.execute("DELETE FROM group_links WHERE uid=?", (req.state.uid,))
         c.execute(
             "DELETE FROM sessions WHERE digest=?", (shop.digest(req.state.token),)
         )

@@ -129,7 +129,8 @@ async function start() {
           `<div class="row">${icon(i)}${k}<span class="grow"></span><b class="${i === "leaf" ? "green" : ""}">${esc(v)}</b></div>`,
       )
       .join("");
-  await refresh();
+  await refresh(true);
+  if (joinCode()) await joinGroup();
 }
 function distinct(arr) {
   return arr.filter(
@@ -167,7 +168,149 @@ function summary(c, edit = false) {
     `<div class="row total"><b class="grow">Total</b><b>${money(c.total)}</b></div><small>${esc(c.address)}, ${esc(c.city)} · ${c.eta_minutes} min</small>`
   );
 }
-async function refresh() {
+// Group links are separate from login credentials. The browser keeps the
+// invitation in the fragment so a page load never sends it in a request URL.
+let sharingUntil = null, pollTimer, checkingGroup = false;
+const joinCode = () => location.hash.match(/^#join=([a-zA-Z0-9_-]{43})$/)?.[1];
+const shortTime = (seconds) =>
+  new Date(seconds * 1000).toLocaleTimeString("en-IN", {hour: "numeric", minute: "2-digit"});
+
+function groupControls() {
+  if (!sharingUntil)
+    return '<button class="groupLink" data-act="invite">+ Start a group order</button>';
+  return `<section class="sharing">
+    <strong>Group open until ${shortTime(sharingUntil)}</strong>
+    <p>Review cart to end sharing and check the total.</p>
+    <div class="row"><button data-act="invite">Share link</button>
+    <button data-act="close-group">End sharing</button></div>
+    </section>`;
+}
+function groupStatus(info) {
+  sharingUntil = info.expires_at;
+  clearInterval(pollTimer);
+  if (!sharingUntil) {
+    sessionStorage.removeItem("groupLink");
+    return;
+  }
+  pollTimer = setInterval(async () => {
+    if (busy || document.hidden || checkingGroup) return;
+    checkingGroup = true;
+    try {
+      const current = await api("group/status");
+      if (!busy && (current.revision !== cart.revision || current.expires_at !== sharingUntil)) {
+        const changed = current.revision !== cart.revision;
+        await refresh();
+        if (changed) toast("Group cart updated. Review the new total.");
+      }
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      checkingGroup = false;
+    }
+  }, 4000);
+}
+async function shareGroup() {
+  if (checkingGroup) return toast("Checking the group cart. Try again in a moment.");
+  let saved = JSON.parse(sessionStorage.groupLink || "null");
+  if (!sharingUntil || !saved || saved.expires_at !== sharingUntil) {
+    if (sharingUntil && !confirm("Create a new link and disable the previous one?")) return;
+    saved = await api("group/open", {revision: cart.revision});
+    sessionStorage.groupLink = JSON.stringify(saved);
+    $$('#messages [data-ask="Yes"], #messages [data-ask="No"]').forEach(
+      (el) => (el.disabled = true),
+    );
+    groupStatus(saved);
+    await refresh();
+  }
+  const url = location.origin + "/#join=" + saved.invite;
+  modal("Invite your friends", `
+    <p>Anyone with this link can add dishes from <b>${esc(cart.items[0].restaurant_name)}</b>
+    until ${shortTime(saved.expires_at)}. Only you can place the order.</p>
+    <label>Private group link<input id="groupURL" readonly value="${esc(url)}"></label>
+    <div class="groupActions"><button class="primary" data-act="copy-group">Copy link</button>
+    <button class="outline" data-act="close-group">End sharing</button></div>
+    <p class="muted">Share privately. Ask friends to check their preferences. Review the final cart to close the link and confirm the total.</p>`);
+}
+async function joinGroup() {
+  const invite = joinCode();
+  if (!invite) return;
+  modal("Group order", "<p>Getting the shared menu…</p>");
+  let data;
+  try {
+    data = await api("group/menu", {invite});
+  } catch (e) {
+    modal("Group order", `<p>${esc(e.message)}</p><button class="outline" data-act="leave-group">Back to Genie</button>`);
+    return;
+  }
+  if (invite !== joinCode() || !$("#modal").open) return;
+  const menu = data.dishes.map(d => `
+    <div class="line row"><div class="grow"><b>${esc(d.name)}</b>
+    <small>${money(d.price)} · Spice ${d.spice_level}/5 · ${esc(d.veg_type)}</small>
+    <small>${esc(d.allergens.map(label).join(", ") || "No listed allergens")}</small></div>
+    <button class="outline" data-act="contribute" data-dish="${d.id}"
+      data-version="${data.revision}" aria-label="Add ${esc(d.name)} to group">+ Add</button></div>`).join("");
+  modal("Join a group order", `
+    <p><b>${esc(data.restaurant)}</b> · ${esc(data.city)}<br>
+    Open until ${shortTime(data.expires_at)}. The host reviews and places the order.</p>
+    <div class="sharing"><strong>Your filters</strong>
+    <p>${esc(diets[profile.diet])} · ${esc(profile.allergens.length ? "Avoid " + profile.allergens.map(label).join(", ") : "No allergens set")}</p>
+    <div class="row"><button data-act="profile">Edit preferences</button>
+    <button data-act="join-group">Refresh menu</button></div></div>
+    <p class="muted">Each tap adds one portion to the host’s cart. Only the host can remove it. Menu labels cannot rule out cross-contact.</p>
+    <div class="groupMenu">${menu || "<p>No dishes fit both sets of preferences and the remaining budget.</p>"}</div>
+    <button class="link" data-act="leave-group">Back to my cart</button>`);
+  $("#modal").scrollTop = 0;
+}
+async function groupAction(b, act) {
+  if (act === "copy-group") {
+    const field = $("#groupURL");
+    field.select();
+    try {
+      await navigator.clipboard.writeText(field.value);
+      b.textContent = "Copied!";
+    } catch {
+      b.textContent = "Press ⌘C or Ctrl+C";
+    }
+    return;
+  }
+  if (act === "leave-group") {
+    history.replaceState(null, "", location.pathname);
+    $("#modal").close();
+    return;
+  }
+  busy = true;
+  b.disabled = true;
+  try {
+    if (act === "invite") return await shareGroup();
+    if (act === "close-group") {
+      await api("group/close", {});
+      $("#modal").close();
+      await refresh();
+      return toast("Sharing ended. Only you can edit the cart.");
+    }
+    if (act === "join-group") return await joinGroup();
+    const added = await api("group/add", {
+      invite: joinCode(), revision: Number(b.dataset.version), dish_id: b.dataset.dish,
+    });
+    modal("Added to the group", `<p>1 × ${esc(added.added)} is in the host’s cart. Your own cart is unchanged.</p>
+      <div class="groupActions"><button class="primary" data-act="join-group">Add another</button>
+      <button class="outline" data-act="leave-group">Done</button></div>`);
+  } catch (e) {
+    if (act !== "contribute" || !$("#modal").open) throw e;
+    modal("Couldn’t add this dish", `<p>${esc(e.message)}</p>
+      <div class="groupActions"><button class="primary" data-act="join-group">Refresh menu</button>
+      <button class="outline" data-act="leave-group">Done</button></div>`);
+  } finally {
+    busy = false;
+    b.disabled = false;
+  }
+}
+window.addEventListener("hashchange", () => {
+  if (joinCode() && profile) joinGroup().catch(e => toast(e.message));
+});
+
+async function refresh(initial = false) {
+  if (initial || sharingUntil) groupStatus(await api("group/status"));
   cart = await tool("view_cart");
   const count = cart.items.reduce((a, i) => a + i.quantity, 0);
   $("#bag b").textContent = count;
@@ -175,7 +318,7 @@ async function refresh() {
     `<div class="sectionHead"><h2>${icon("shopping-bag")}Your cart</h2><span class="count">${count} item${count === 1 ? "" : "s"}</span></div>` +
     (count
       ? `<p class="muted total">${esc(cart.items[0].restaurant_name)}</p>` +
-        summary(cart, true) +
+        groupControls() + summary(cart, true) +
         `<button class="primary" data-ask="Review cart">Review cart ${icon("arrow-right")}</button><button class="muted total" data-ask="Clear cart">Clear cart</button>`
       : empty);
   icons();
@@ -405,6 +548,8 @@ document.addEventListener("click", async (event) => {
     if (act === "close") return $("#modal").close();
     if (busy && (act || ask || add || qty))
       return toast("Please wait for Genie to finish.");
+    if (["invite", "join-group", "contribute", "copy-group", "close-group", "leave-group"].includes(act))
+      return await groupAction(b, act);
     if (ask) return await send(ask);
     if (add) {
       const amount = Number(b.dataset.quantity || 1);
