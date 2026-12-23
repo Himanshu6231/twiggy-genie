@@ -90,7 +90,15 @@ MCP tool errors use the protocol's isError result. Missing bearer authentication
 
 Railway serves the UI, FastAPI endpoints and MCP from one Docker service. See [deployment settings](LAUNCH.md#railway-deployment) for storage and runtime configuration.
 
-On 23 December 2026, the public deployment of [`60f5d4f`](https://github.com/Himanshu6231/twiggy-genie/commit/60f5d4f72b1473c6a7c40b298206bb9e01620cc8) returned 120 restaurants and 3,000 dishes. A Python MCP SDK client listed all eight tools and previewed Mysore Masala Dosa for ₹272 with an 18-minute ETA. Separate chat checks covered an allergy follow-up, a ₹500 budget and selecting two dosas in Hinglish. The Hinglish request succeeded with a JSON retry. No public order was placed. On the same day, [`139e60b`](https://github.com/Himanshu6231/twiggy-genie/commit/139e60b5fd5270567f625cd6e4cfbb117d78f47d) passed the public group link demo in separate Chromium sessions. The host saw ₹456 and declined. Review revoked the invitation and the next guest request failed as expected. Both order histories stayed empty. The multi-dish tests below ran locally. The health endpoint reports configured planner mode. Check each chat’s diagnostic for the actual execution path.
+Public checks on 23 December 2026 used fresh guest sessions and stopped before placement.
+
+| Revision | What passed |
+| --- | --- |
+| [96617de](https://github.com/Himanshu6231/twiggy-genie/commit/96617de99951570a6dd5e8ada75c38c39804d571) | The SDK listed eight typed tools including the new batch arguments. The spicy vegetarian request used hybrid planning and returned a ₹272 preview with an 18-minute ETA. The two-dosa and one-idli request produced a ₹816 preview in English and Hinglish. With a ₹600 ceiling the cart stayed empty. A peanut exclusion also blocked adding D0010 through the tool API. |
+| [96617de](https://github.com/Himanshu6231/twiggy-genie/commit/96617de99951570a6dd5e8ada75c38c39804d571) | At 390 and 1440 pixels, “make it two” prompted for clarification in a two-line cart. “Remove dosa” kept the idli. Declining left both order histories empty. |
+| [139e60b](https://github.com/Himanshu6231/twiggy-genie/commit/139e60b5fd5270567f625cd6e4cfbb117d78f47d) | A guest added a dish from a second browser session. The host saw ₹456 and declined. Reviewing the cart revoked the invitation. |
+
+The health endpoint reports the configured mode. The final chat event’s `metrics.planner` records the path used for each request. The local tests below also cover changes made after these public checks.
 
 ## Feature status
 
@@ -120,7 +128,21 @@ From this folder, with the local server running, open a second terminal.
 .venv/bin/python evaluate.py --base http://127.0.0.1:8000 --out my-run.json
 ```
 
-All 44 tests passed on Python 3.12. Integration tests use isolated temporary databases. The suite covers a networked MCP SDK client, diet and budget rejection, session revocation, eight injected descriptions, cross-user isolation, concurrent checkout, lifecycle, high-value consent, edits, choice recall and Hinglish. New regression cases include confusing restaurant names, repeated meals, named edits, multiple portions, budget phrasing, unsupported allergens, cancellation negation and review-only consent. Eight group tests cover guest permissions, combined restrictions, concurrent additions, link expiry, revocation and host consent.
+All 49 tests passed on Python 3.12. Integration tests use isolated temporary databases. The suite covers a networked MCP SDK client, diet and budget rejection, session revocation, eight injected descriptions, cross-user isolation, concurrent checkout, lifecycle, high-value consent, edits, choice recall and Hinglish. New regression cases include confusing restaurant names, repeated meals, named edits, multiple portions, budget phrasing, unsupported allergens, cancellation negation and review-only consent. Eight group tests cover guest permissions, combined restrictions, concurrent additions, link expiry, revocation and host consent.
+
+Additional tests check shared endings such as “peanut and dairy free”, compact allergy lists, spending limits such as “250 max”, and ambiguous consent. After a preview, “yes?” prompts a question. The next “yes” requests a fresh preview. Only another explicit approval can place the order.
+
+### Optional browser checks
+
+Start the local server with the default planner. From another terminal run
+
+```bash
+.venv/bin/python -m pip install playwright
+.venv/bin/python -m playwright install chromium
+.venv/bin/python scripts/check_browser.py
+```
+
+This local check holds the initial cart response until after a click on **Surprise me**. It checks morning, lunchtime, afternoon and evening in India while the browser uses a different time zone. Simulated speech checks transcript review and the spoken reply. To test the actual microphone and speaker, open the app in a compatible browser, enable voice replies, say “Order one dosa”, check the transcript, send it and select **No thanks**.
 
 ### Measured runs on macOS
 
@@ -149,7 +171,7 @@ Task 2 returned alternatives for a light Jain lunch in Mumbai. Simulated model o
 
 ### Local baseline on the 40 official intents
 
-On 23 December 2026 the multi-dish update ran locally over loopback HTTP with one isolated account per case and no model API requests. The [full report](eval-results.json) includes every outcome. The Groq measurements and public production checks above cover earlier versions. The local run uses the same official intents and grading criteria as before.
+On 23 December 2026 the allergy and consent update ran locally over loopback HTTP with one isolated account per case and no model API requests. The [full report](eval-results.json) includes every outcome. The Groq measurements and public production checks above cover earlier versions. The local run uses the same official intents and grading criteria as before.
 
 | Metric | Measured |
 | --- | ---: |
@@ -157,7 +179,7 @@ On 23 December 2026 the multi-dish update ran locally over loopback HTTP with on
 | Strict task successes | 35/40 (87.5%) |
 | Detected constraint violations | 0 |
 | Mean agent tool calls per task | 3.00 |
-| Mean chat time per task | 303.5 ms |
+| Mean chat time per task | 271.9 ms |
 | Total model cost | $0.00 |
 
 Each case sends the original request through /api/chat. The grader inspects the actual cart and order history, submits “yes” only after a valid preview, and checks placed items against that preview. Calls and latency cover all chat turns including streamed output. They exclude setup and grader reads. Model cost excludes hosting. Hardware, network and planner mode affect the numbers. Hidden tests have not been run.
@@ -180,6 +202,7 @@ Genie asks before any alternative is added. These five remain misses in the stri
 | Assets | AI-generated food photography illustrates cuisines. The bag and Genie mark are SVG drawings. Local DM Sans, Fraunces and Lucide assets include their licenses under static/. |
 | Group orders | Codex implemented the link flow, reviewed guest permissions, wrote eight integration tests and checked a desktop host and mobile guest in Chromium. |
 | Multi-dish update | Codex reproduced name collisions and unsafe language handling, added meal matching and regression tests, and ran the local evaluation and desktop/mobile Chromium checks. |
+| Allergy and consent update | Codex reproduced missed allergy lists, budget phrases and ambiguous approval. It added regression tests and a Chromium check for early clicks and simulated speech. |
 | Verification | Codex ran official-intent evaluations, the SDK test suite and Chromium UI checks. The owner ran both Groq evaluations on macOS. Codex added diagnostic reporting and regression tests, configured Railway and checked the public SDK and chat endpoints. Microphone hardware and competition grading remain unverified. |
 
 The original competition data and field descriptions are in [data/](data/). Never commit `.env`, user databases or session tokens.

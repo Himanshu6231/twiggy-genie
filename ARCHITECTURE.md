@@ -55,7 +55,7 @@ POST `/api/group/menu` returns the kitchen, city, revision, expiry and compatibl
 
 POST `/api/group/add` checks the invitation, revision, menu and quantity (1–5) inside one SQLite write transaction. It revalidates the resulting cart and advances its revision. A second concurrent writer with the same revision must request a fresh menu. Visible host tabs poll GET `/api/group/status` every four seconds during sharing. The host can revoke via POST `/api/group/close`. Expiry after 15 minutes, logout, a profile change, clearing the cart or switching kitchens also ends access.
 
-Previewing the cart revokes the invitation in the transaction that creates the confirmation ID. A simultaneous guest addition either arrives first and changes the revision, or arrives after closure and fails. Only the host can approve. The eight MCP schemas stay unchanged.
+Previewing the cart revokes the invitation in the transaction that creates the confirmation ID. A simultaneous guest addition either arrives first and changes the revision, or arrives after closure and fails. Only the host can approve. Group invitations add no new MCP tools.
 
 ## Combining dishes
 
@@ -80,7 +80,7 @@ flowchart TD
     Large -- No --> Commit["Commit order and consume preview"]
 ```
 
-An LLM cannot authorize checkout. A model may supply search preferences. The chat state machine accepts only a separate approval turn. For external assistants the server validates the per-user ID and approval stages. It cannot independently observe what a human said inside another application, so those clients must display the preview and wait for consent.
+An LLM cannot authorize checkout. A model may supply search preferences. The chat state machine accepts only a separate approval turn. It checks for a question mark before stripping punctuation, so “yes?” and “cancel my order?” cannot place or cancel orders. For external assistants the server validates the per-user ID and approval stages. It cannot independently observe what a human said inside another application, so those clients must display the preview and wait for consent.
 
 Genie stores the preview revision alongside its pending confirmation ID. If a browser sends an older revision with “yes”, Genie refuses before calling the order tool. A second high-value prompt retains the same revision. Cart edits and profile saves invalidate the ticket. Re-previewing replaces it. Placement rechecks the snapshot and consumes the approval in the same transaction as the order insert and cart reset. Simultaneous attempts therefore create at most one order. If the browser loses a response, inspect Orders before trying again.
 

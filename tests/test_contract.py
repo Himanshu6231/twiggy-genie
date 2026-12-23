@@ -717,6 +717,85 @@ class Live(unittest.TestCase):
         self.assertFalse(self.c.get("/api/orders", headers=h).json())
         self.assertEqual(self.chat(h, "yes")["kind"], "ordered")
 
+    def test_allergy_list_with_shared_ending(self):
+        for restriction in (
+            "peanut and dairy free",
+            "peanuts, milk and soy allergy",
+            "peanuts aur doodh se allergy",
+            "peanut & gluten-free",
+            "peanuts and dairy are unsafe for me",
+        ):
+            with self.subTest(restriction=restriction):
+                h = self.fresh()
+                self.chat(h, restriction)
+                self.assertEqual(
+                    self.tool(h, "add_to_cart", dish_id="D0010").status_code, 400
+                )
+                self.assertFalse(self.tool(h, "view_cart").json()["items"])
+                self.tool(h, "add_to_cart", dish_id="D0005").raise_for_status()
+
+    def test_unknown_allergen_in_compact_list_blocks_checkout(self):
+        for restriction in (
+            "allergic to peanuts,kiwi",
+            "allergy to peanuts/kiwi",
+            "allergic to peanuts, milk, and kiwi",
+        ):
+            with self.subTest(restriction=restriction):
+                h = self.fresh()
+                preview = self.tool(h, "add_to_cart", dish_id="D0005").json()
+                ticket = self.tool(h, "preview_order").json()["confirmation_id"]
+                self.assertEqual(self.chat(h, restriction)["kind"], "refuse")
+                self.assertEqual(
+                    self.tool(h, "place_order", confirmation_id=ticket).status_code, 400
+                )
+                self.assertEqual(self.tool(h, "view_cart").json(), preview)
+                self.assertEqual(self.c.get("/api/orders", headers=h).json(), [])
+
+    def test_question_marks_never_grant_consent_or_cancel(self):
+        h = self.fresh()
+        self.chat(h, "order D0005")
+        self.assertEqual(self.chat(h, "yes?")["kind"], "clarify")
+        self.assertFalse(self.c.get("/api/orders", headers=h).json())
+        self.assertEqual(self.chat(h, "yes")["kind"], "preview")
+        oid = self.chat(h, "yes!")["order"]["order_id"]
+        self.assertEqual(self.chat(h, "cancel my order?")["kind"], "clarify")
+        self.assertNotEqual(
+            self.tool(h, "track_order", order_id=oid).json()["status"], "CANCELLED"
+        )
+        self.assertEqual(
+            self.chat(h, "cancel my order")["order"]["status"], "CANCELLED"
+        )
+
+    def test_known_list_allows_compatible_meal(self):
+        for restriction in (
+            "I can't eat any peanuts",
+            "allergic to peanuts and to milk",
+            "allergic to peanuts,gluten",
+        ):
+            with self.subTest(restriction=restriction):
+                h = self.fresh(budget=900)
+                self.assertEqual(self.chat(h, restriction)["kind"], "clarify")
+                self.assertEqual(self.chat(h, "order D0005")["kind"], "preview")
+                self.assertEqual(
+                    self.tool(h, "add_to_cart", dish_id="D0010").status_code, 400
+                )
+
+    def test_spending_limit_phrases(self):
+        for phrase in (
+            "not more than 250",
+            "don't spend more than 250",
+            "250 max",
+            "do not exceed 250",
+        ):
+            with self.subTest(phrase=phrase):
+                h = self.fresh(budget=900)
+                self.chat(h, "order D0001, " + phrase)
+                self.assertFalse(self.tool(h, "view_cart").json()["items"])
+                self.assertEqual(
+                    self.tool(h, "add_to_cart", dish_id="D0001").status_code, 400
+                )
+                self.tool(h, "add_to_cart", dish_id="D0010").raise_for_status()
+
 
 if __name__ == "__main__":
     unittest.main()

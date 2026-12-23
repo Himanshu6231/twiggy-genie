@@ -71,7 +71,9 @@ def tighten(state, filters, price):
 
 
 async def respond(uid, body, invoke, emit):
-    text = body.message.lower().strip(" .!?")
+    # Retain whether the user asked a question before normalizing punctuation.
+    question = any(mark in body.message for mark in ("?", "？"))
+    text = body.message.lower().strip(" .!?？")
     p = shop.profile(uid)
     with shop.db() as c:
         state = json.loads(shop.user(c, uid)["context"])
@@ -115,6 +117,9 @@ async def respond(uid, body, invoke, emit):
         "haan kar do",
         "confirm again",
     )
+    if approval and question:
+        state["review_prompt"] = True
+        return ask("Nothing was ordered. Would you like to review the cart first?")
     if approval and review_prompt and not ticket:
         # Saying yes to "review?" may only display a new preview.
         text = "review cart"
@@ -152,7 +157,7 @@ async def respond(uid, body, invoke, emit):
             "I haven’t placed anything. Your cart is still available to edit.",
         )
     # A mention or a question about cancellation is never an instruction.
-    cancel = re.fullmatch(
+    cancel = not question and re.fullmatch(
         r"(?:please )?cancel (?:my |the )?(?:(?:last |latest )?order(?: tg-[a-f0-9]{10})?"
         r"|tg-[a-f0-9]{10})(?: please)?",
         text,

@@ -546,6 +546,9 @@ document.addEventListener("click", async (event) => {
   const { act, ask, add, qty, n, detail, cat } = b.dataset;
   try {
     if (act === "close") return $("#modal").close();
+    // Keep the user gesture for the browser speech and permission prompts.
+    // Other controls need the initial profile, token and cart revision.
+    if (!cart && act !== "mic" && act !== "audio") await initialLoad;
     if (busy && (act || ask || add || qty))
       return toast("Please wait for Genie to finish.");
     if (["invite", "join-group", "contribute", "copy-group", "close-group", "leave-group"].includes(act))
@@ -634,6 +637,7 @@ document.addEventListener("submit", async (e) => {
     data = Object.fromEntries(new FormData(form));
   try {
     if (form.id === "composer") {
+      if (!cart) await initialLoad;
       if (busy) return;
       const text = $("#prompt").value.trim();
       $("#prompt").value = "";
@@ -666,4 +670,5 @@ $("#prompt").onkeydown = (e) => {
     $("#composer").requestSubmit();
   }
 };
-start().catch((e) => toast(e.message));
+const initialLoad = start();
+initialLoad.catch((e) => toast(e.message));

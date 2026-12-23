@@ -75,12 +75,40 @@ ALLERGY_TERM = (
     ).replace("_", "[ _-]")
     + r")\b"
 )
+# An exclusion can introduce a list or follow its last item. Use the
+# same separators when checking whether an explicit allergy is verifiable.
+LIST_JOIN = re.compile(
+    r"\s*(?:,\s*(?:(?:and|or|aur|ya)\b)?|[&/]|(?:and|or|aur|ya)\b)\s*(?:to\s+)?"
+)
+QUALIFIERS = r"(?:(?:any|all|even|traces of|the)\s+)*"
 EXCLUSION = (
     r"\b(?:without|no|avoid|allergic to|allergy to|bina|exclude|skip|free of|"
     r"can(?:not|['’]t) (?:eat|have|tolerate)|intolerant to|allergies|"
     r"allerg(?:y|ies)\s*[:=]|don['’]t (?:eat|add|include)|do not (?:eat|add|include))"
-    r"\s+(?:(?:any|all|even|traces of|the)\s+)*$"
+    r"\s+" + QUALIFIERS + "$"
 )
+
+
+def remove_exclusions(text):
+    """Mask excluded terms without changing offsets or hiding dish names elsewhere."""
+    groups = []
+    for term in re.finditer(ALLERGY_TERM, text):
+        if not groups or not LIST_JOIN.fullmatch(
+            text[groups[-1][-1].end() : term.start()]
+        ):
+            groups.append([])
+        groups[-1].append(term)
+    avoid = []
+    masked = list(text)
+    for group in groups:
+        if re.search(EXCLUSION, text[: group[0].start()]) or re.match(
+            r"[- ]?(?:free|allerg(?:y|ies)|intoleran(?:t|ce)|nahi|nahin|mat|ke bina|se allergy|(?:are |is )?unsafe for me)\b",
+            text[group[-1].end() :],
+        ):
+            for term in group:
+                avoid.append(term[0])
+                masked[term.start() : term.end()] = " " * len(term[0])
+    return "".join(masked), normalize(avoid)
 
 
 def unverified_restriction(text, exclusions):
@@ -98,12 +126,12 @@ def unverified_restriction(text, exclusions):
         r"intolerant to|can(?:not|['’]t) (?:eat|have|tolerate))\s*",
         text,
     ):
-        rest = text[m.end() :].strip()
+        rest = re.sub(QUALIFIERS, "", text[m.end() :].strip(), count=1)
         if not re.match(ALLERGY_TERM, rest):
             return True
         while match := re.match(ALLERGY_TERM, rest):
             rest = rest[match.end() :]
-            join = re.match(r"\s*(?:and|or|&|/|,)\s+", rest)
+            join = LIST_JOIN.match(rest)
             if not join:
                 break
             rest = rest[join.end() :]
@@ -132,31 +160,13 @@ def parse(text):
         .replace("veggie", "veg")
         .replace("tikka masala", "butter masala")
     )
-    avoid = []
-    original = text
-    last_avoid = None
-    for m in re.finditer(ALLERGY_TERM, original):
-        continuation = last_avoid is not None and re.fullmatch(
-            r"\s*(?:,|/|&|and|or|aur|ya|,\s*and|,\s*or)\s*",
-            original[last_avoid : m.start()],
-        )
-        if (
-            continuation
-            or re.search(EXCLUSION, original[: m.start()])
-            or re.match(
-                r"[- ]?(?:free|allerg(?:y|ies)|intoleran(?:t|ce)|nahi|nahin|mat|ke bina|se allergy)\b",
-                original[m.end() :],
-            )
-        ):
-            avoid.append(m[0])
-            last_avoid = m.end()
-            text = text[: m.start()] + " " * len(m[0]) + text[m.end() :]
+    text, avoid = remove_exclusions(text)
     # Treat a negative meat preference conservatively. Remove the prohibited
     # food word from the query so "rice without chicken" cannot select it.
     meat_free = r"\b(?:no|without|avoid|don['’]t eat|do not eat)\s+(?:any\s+)?(?:chicken|mutton|beef|pork|fish|meat|non[ -]?veg(?:etarian)?)\b"
     vegetarian = bool(re.search(meat_free, text))
     text = re.sub(meat_free, " ", text)
-    filters = {"exclude_allergens": normalize(avoid)}
+    filters = {"exclude_allergens": avoid}
     if re.search(r"\bjain\b", text):
         filters["diet"] = "jain"
     elif vegetarian or re.search(r"\bmeat[- ]free\b", text):
@@ -183,12 +193,13 @@ def parse(text):
     # Parse currency before portions. Keep the tightest explicit ceiling.
     money = re.compile(
         r"(?:(?P<op>\b(?:under|below|less than|within|up ?to|at most|"
-        r"no more than|budget(?:\s+(?:of|is))?|maximum|max|limit(?: is)?))"
+        r"(?:no|not) more than|(?:do not|don['’]t|never) (?:spend more than|exceed)|"
+        r"budget(?:\s+(?:of|is))?|maximum|max|limit(?: is)?))"
         r"\s*[:=]?\s*(?:₹|rs\.?|inr)?\s*|(?:₹|\brs\.?|\binr)\s*)"
         r"(?P<amount>\d+)(?!\d)(?:\s*(?:rupees|rs|rupaye))?"
         r"(?:\s*(?P<suffix>ke andar|se kam))?"
         r"|\b(?P<bare>\d+)\s*(?:(?:rupees|rs|rupaye)\s*)?(?P<hindi>ke andar|se kam)"
-        r"|\b(?P<rupees>\d+)\s*(?:rupees|rs|rupaye|inr)\b"
+        r"|\b(?P<rupees>\d+)\s*(?:rupees|rs|rupaye|inr|max(?:imum)?)\b"
     )
     ceilings = []
     for m in reversed(list(money.finditer(text))):

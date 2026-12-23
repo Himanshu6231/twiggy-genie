@@ -16,7 +16,7 @@ Use a separate output file for each run. The checked-in baseline was measured wi
 
 ## Railway deployment
 
-GitHub `main` is linked to the production service. A push triggers a Docker build. Check that the deployed commit matches the intended revision and that both the GitHub workflow and Railway health check pass.
+GitHub `main` is linked to the production service. After each push, compare the latest GitHub commit with the active Railway deployment. If Railway still shows the previous revision and no build is pending, deploy the tested commit from the linked repository. Wait for success, then run the public checks below.
 
 | Setting | Value or purpose |
 | --- | --- |
